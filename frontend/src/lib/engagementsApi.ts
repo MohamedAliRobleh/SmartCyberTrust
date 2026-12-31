@@ -28,6 +28,7 @@ export interface Engagement {
   offer_price: string;
   frameworks: string[];
   stage: EngagementStage;
+  created_at: string;
   nda_signed_by: string | null;
   nda_signed_role: string | null;
   nda_signed_at: string | null;

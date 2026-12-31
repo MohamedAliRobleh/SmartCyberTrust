@@ -1,14 +1,19 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { Check, Download, FileSignature, KeyRound, Loader2, LogOut, Plus, Upload } from "lucide-react";
 import { CyberTrustLogo } from "./CyberTrustLogo";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { PassphraseModal } from "./PassphraseModal";
 import { Avatar } from "./grc/Avatar";
 import { EmptyState, Notice, PanelHeader, Tag, Tone, formatDate, saveBlob } from "./grc/ui";
+import { ArrivalToast } from "./ArrivalToast";
+import { NotificationBell } from "./NotificationBell";
+import { Inbox } from "./client/Inbox";
 import { SignNdaDrawer } from "./client/SignNdaDrawer";
 import { FRAMEWORKS, UploadDrawer } from "./client/UploadDrawer";
+import { InboxMessage, buildMessages } from "@/lib/clientInbox";
+import { useNotifications } from "@/lib/useNotifications";
 import { AuthFetch } from "@/lib/apiClient";
 import { downloadAndDecryptVaultFile } from "@/lib/zeroKnowledgeCrypto";
 import { GRC_REQUIREMENTS } from "@/lib/grcMeshStore";
@@ -16,7 +21,7 @@ import { Engagement, EngagementStage, listEngagements, downloadEngagementPdf } f
 import { keycloakLinks } from "@/lib/oidcAuth";
 import { ValidationStatus, VaultDocument, listVaultDocuments } from "@/lib/vaultApi";
 
-type TabId = "dossier" | "documents" | "reports";
+type TabId = "inbox" | "dossier" | "documents" | "reports";
 
 const STEPS = ["Offre", "Confidentialité", "Audit", "Avis du RSSI", "Rapport"];
 /** Etape en cours vue du client ; 5 = tout est termine. */
@@ -77,8 +82,9 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
   authFetch: AuthFetch;
   onLogout: () => void;
 }) {
-  const [tab, setTab] = useState<TabId>("dossier");
+  const [tab, setTab] = useState<TabId>("inbox");
   const [loading, setLoading] = useState(true);
+  const [ready, setReady] = useState(false);
   const [engagements, setEngagements] = useState<Engagement[]>([]);
   const [docs, setDocs] = useState<VaultDocument[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -86,6 +92,7 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
   const [success, setSuccess] = useState<string | null>(null);
   const [signing, setSigning] = useState(false);
   const [uploadCodes, setUploadCodes] = useState<string[] | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
   const [decryptDoc, setDecryptDoc] = useState<VaultDocument | null>(null);
   const [decryptBusy, setDecryptBusy] = useState(false);
@@ -96,6 +103,7 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
       const [eng, files] = await Promise.all([listEngagements(authFetch), listVaultDocuments(authFetch)]);
       setEngagements(eng);
       setDocs(files);
+      setReady(true);
     } catch (err: any) {
       setError(err.message || "Votre dossier n'a pas pu être chargé. Rechargez la page.");
     } finally {
@@ -105,6 +113,21 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
 
   // Recharge a chaque changement d'onglet : l'auditeur et le RSSI agissent depuis d'autres navigateurs.
   useEffect(() => { refresh(); }, [refresh, tab]);
+
+  const messages = useMemo(() => buildMessages(engagements, docs), [engagements, docs]);
+  const { isUnread, unread, markRead, arrival, dismissArrival } = useNotifications({
+    email: clientEmail, messages, ready, refresh, pageTitle: "Espace client CyberTrust",
+  });
+  const unreadOffer = unread.some((m) => m.kind === "offer");
+
+  const openMessage = (m: InboxMessage | null) => {
+    setOpenId(m?.id ?? null);
+    if (!m) return;
+    dismissArrival();
+    setTab("inbox");
+    if (m.engagement) setSelectedId(m.engagement.id);
+    markRead([m.id]);
+  };
 
   const eng = engagements.find((e) => e.id === selectedId) ?? engagements[0] ?? null;
   const files = docs.filter((d) => !d.is_nda);
@@ -152,6 +175,7 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
   };
 
   const tabs: { id: TabId; label: string; count?: number }[] = [
+    { id: "inbox", label: "Boîte de réception" },
     { id: "dossier", label: "Mon dossier" },
     { id: "documents", label: "Mes documents", count: files.length },
     { id: "reports", label: "Mes rapports", count: delivered.length },
@@ -160,7 +184,7 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
   return (
     <div className="flex min-h-screen flex-col bg-[#F3F5F8] text-slate-900">
       <div className="bg-[#0A192F] text-white">
-        <header className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-5 sm:px-8">
+        <header className="relative mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-5 sm:px-8">
           <div className="flex items-center gap-3">
             <CyberTrustLogo size={36} />
             <div>
@@ -170,13 +194,30 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-slate-300">
             <span className="hidden max-w-[240px] truncate md:block" title={clientEmail}>{clientEmail}</span>
+            <NotificationBell
+              messages={messages} isUnread={isUnread} onOpen={openMessage}
+              onReadAll={() => markRead(unread.map((m) => m.id))} onDark
+              footerLabel="Ouvrir la boîte de réception" onFooter={() => { setOpenId(null); setTab("inbox"); }}
+            />
             <a href={keycloakLinks().account} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 hover:text-white"><KeyRound className="h-4 w-4" aria-hidden />Mon compte</a>
             <button onClick={onLogout} className="inline-flex items-center gap-2 hover:text-white"><LogOut className="h-4 w-4" aria-hidden />Se déconnecter</button>
           </div>
         </header>
 
         <div className="mx-auto max-w-[1120px] px-4 pt-6 sm:px-8 sm:pt-10">
-          {eng ? (
+          {tab === "inbox" ? (
+            <div className="flex items-center gap-5">
+              <Avatar name={eng?.company_name ?? clientEmail.split("@")[0]} size={60} />
+              <div className="min-w-0">
+                <h1 className="text-balance text-3xl font-bold leading-[1.15] tracking-tight sm:text-[38px]" aria-live="polite">
+                  {loading ? "Boîte de réception" : unread.length === 0 ? "Vous êtes à jour"
+                    : unread.length === 1 ? (unreadOffer ? "Vous avez une nouvelle offre" : "Vous avez un nouveau message")
+                    : `Vous avez ${unread.length} nouveaux messages`}
+                </h1>
+                <p className="mt-1.5 truncate text-base text-slate-300">{eng?.company_name ?? clientEmail}</p>
+              </div>
+            </div>
+          ) : eng ? (
             <>
               <div className="flex items-center gap-3">
                 <Avatar name={eng.company_name} size={44} />
@@ -209,7 +250,9 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
                 className={`whitespace-nowrap border-b-[3px] pb-3.5 pt-1 text-[15px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-400 ${
                   tab === t.id ? "border-emerald-400 text-white" : "border-transparent text-slate-300 hover:text-white"
                 }`}>
-                {t.label}{!!t.count && <span className="ml-2 tabular-nums text-slate-400">{t.count}</span>}
+                {t.label}
+                {t.id === "inbox" && unread.length > 0 && <span className="ml-2 rounded-full bg-amber-400 px-2 py-0.5 text-[13px] font-bold tabular-nums text-slate-950">{unread.length}</span>}
+                {!!t.count && <span className="ml-2 tabular-nums text-slate-400">{t.count}</span>}
               </button>
             ))}
           </nav>
@@ -219,6 +262,16 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
       <main className="mx-auto w-full max-w-[1120px] flex-1 space-y-6 px-4 py-8 sm:px-8">
         {error && <Notice tone="bad" onClose={() => setError(null)}>{error}</Notice>}
         {success && <Notice tone="good" onClose={() => setSuccess(null)}>{success}</Notice>}
+
+        {tab === "inbox" && (
+          <Inbox
+            messages={messages} isUnread={isUnread} selected={messages.find((m) => m.id === openId) ?? null} loading={loading}
+            clientEmail={clientEmail} pdfBusy={!!pdfBusyId} onSelect={openMessage}
+            onSign={() => setSigning(true)} onUpload={setUploadCodes}
+            onDownloadReport={(m) => m.engagement && downloadReport(m.engagement)}
+            onOpenDossier={() => setTab("dossier")}
+          />
+        )}
 
         {tab === "dossier" && (eng ? (
           <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -362,9 +415,10 @@ export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
         )))}
       </main>
 
+      {arrival && <ArrivalToast message={arrival} onOpen={() => openMessage(arrival)} onClose={dismissArrival} />}
       {signing && eng && (
         <SignNdaDrawer engagement={eng} clientEmail={clientEmail} authFetch={authFetch} onClose={() => setSigning(false)}
-          onSigned={async () => { await refresh(); setSigning(false); setSuccess("Accord signé. L'audit peut commencer : déposez vos premiers documents."); }} />
+          onSigned={async () => { await refresh(); setSigning(false); setOpenId(null); setTab("dossier"); setSuccess("Accord signé. L'audit peut commencer : déposez vos premiers documents."); }} />
       )}
       {uploadCodes && (
         <UploadDrawer initialCodes={uploadCodes} companyName={eng?.company_name ?? clientEmail} authFetch={authFetch} onClose={() => setUploadCodes(null)}

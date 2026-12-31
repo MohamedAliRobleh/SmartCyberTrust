@@ -35,12 +35,15 @@ fi
   -s ssoSessionIdleTimeout=3600 \
   -s ssoSessionMaxLifespan=14400
 
-# MFA TOTP obligatoire a la premiere connexion (desactive pour les comptes de demo
-# cree ci-dessous via emailVerified=true + requiredActions=[] : voir docs/GUIDE_TEST.md)
+# MFA TOTP imposee par defaut : tout nouveau compte doit enregistrer une application
+# d'authentification a sa premiere connexion. MFA_REQUIRED=false (dans .env) ne sert qu'a un
+# testeur sans telephone — voir docs/GUIDE_TEST.md.
+MFA_REQUIRED="${MFA_REQUIRED:-true}"
+if [ "$MFA_REQUIRED" != "false" ]; then MFA_REQUIRED=true; fi
 "$KCADM" update authentication/required-actions/CONFIGURE_TOTP \
   -r "$REALM" \
   -s enabled=true \
-  -s defaultAction=false || true
+  -s "defaultAction=$MFA_REQUIRED"
 
 # Roles RBAC (Moindre Privilege & Besoin d'en connaitre) — alignes sur PROJET_CYBERTRUST_INC_A_Z.md
 for ROLE in SUPER_ADMIN AUDITOR CLIENT_RSSI CLIENT_VIEWER; do
@@ -90,5 +93,24 @@ create_demo_user() {
 create_demo_user "auditeur@cybertrust.inc" "auditeur@cybertrust.inc" "Auditeur" "CyberTrust" "AUDITOR" "${DEMO_AUDITOR_PASSWORD}"
 create_demo_user "rssi@cybertrust.inc" "rssi@cybertrust.inc" "Directeur" "RSSI" "SUPER_ADMIN" "${DEMO_RSSI_PASSWORD}"
 create_demo_user "direction@entreprise-client.dj" "direction@entreprise-client.dj" "Direction" "EntrepriseCliente" "CLIENT_RSSI" "${DEMO_CLIENT_PASSWORD}"
+
+# Applique la regle aux comptes de demo, y compris s'ils existaient deja. Un compte qui a
+# deja enregistre son application n'est pas touche : ce script est rejoue a chaque "up".
+apply_mfa() {
+  USER_ID=$("$KCADM" get users -r "$REALM" -q "username=$1" -q exact=true --fields id --format csv --noquotes)
+  if [ -z "$USER_ID" ]; then echo "Compte $1 introuvable, MFA non appliquee." >&2; exit 1; fi
+  if "$KCADM" get "users/$USER_ID/credentials" -r "$REALM" | grep -q '"type" : "otp"'; then
+    echo "MFA deja active pour $1."
+  elif [ "$MFA_REQUIRED" = "true" ]; then
+    "$KCADM" update "users/$USER_ID" -r "$REALM" -s 'requiredActions=["CONFIGURE_TOTP"]'
+    echo "MFA a configurer a la prochaine connexion pour $1."
+  else
+    "$KCADM" update "users/$USER_ID" -r "$REALM" -s 'requiredActions=[]'
+    echo "ATTENTION : MFA non imposee pour $1 (MFA_REQUIRED=false)."
+  fi
+}
+apply_mfa "auditeur@cybertrust.inc"
+apply_mfa "rssi@cybertrust.inc"
+apply_mfa "direction@entreprise-client.dj"
 
 echo "Keycloak ${REALM} configure avec succes : roles RBAC, 2 clients SPA (PKCE S256), 3 comptes de demo."

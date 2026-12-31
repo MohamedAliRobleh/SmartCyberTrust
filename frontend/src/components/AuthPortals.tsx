@@ -79,9 +79,9 @@ export function AuthPortalScreen({ portalType, onBack, hideBackLink }: AuthPorta
           <h2 className="text-2xl font-bold tracking-tight">{c.login}</h2>
           <p className="muted mt-2">{c.help}</p>
           <button type="button" onClick={() => loginWithKeycloakSSO(portalType === "grc" ? "grc" : "portal")} className="btn btn-primary mt-8 w-full !py-3.5 text-[15px]">
-            <KeyRound className="h-5 w-5" aria-hidden />Authentification Unique Keycloak SSO
+            <KeyRound className="h-5 w-5" aria-hidden />Authentification Unique Keycloak SSO + MFA
           </button>
-          <p className="muted mt-4 text-sm">Vous saisirez votre mot de passe sur la page Keycloak, jamais ici.</p>
+          <p className="muted mt-4 text-sm">Gardez votre téléphone à portée de main : après le mot de passe, Keycloak demande le code de votre application d&apos;authentification. Rien n&apos;est saisi sur cette page.</p>
         </div>
       </section>
     </div>

@@ -114,6 +114,7 @@ def _engagement_to_dict(e: Engagement, org: Organization) -> dict:
         "offer_price": e.offer_price,
         "frameworks": e.frameworks,
         "stage": e.stage,
+        "created_at": e.created_at.isoformat(),
         "nda_signed_by": e.nda_signed_by,
         "nda_signed_role": e.nda_signed_role,
         "nda_signed_at": e.nda_signed_at.isoformat() if e.nda_signed_at else None,

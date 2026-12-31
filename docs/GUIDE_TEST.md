@@ -83,7 +83,19 @@ Les mots de passe ont été générés à l'étape 2, dans le fichier `.env` (ou
 | SUPER_ADMIN (RSSI/COMSI) | `rssi@cybertrust.inc` | `DEMO_RSSI_PASSWORD` |
 | CLIENT_RSSI | `direction@entreprise-client.dj` | `DEMO_CLIENT_PASSWORD` |
 
-Se connecter via le bouton unique **« Authentification Unique Keycloak SSO »** — il n'y a volontairement aucun champ mot de passe sur les pages de CyberTrust elles-mêmes, uniquement sur l'écran Keycloak qui s'affiche ensuite.
+Se connecter via le bouton unique **« Authentification Unique Keycloak SSO + MFA »** — il n'y a volontairement aucun champ mot de passe sur les pages de CyberTrust elles-mêmes, uniquement sur l'écran Keycloak qui s'affiche ensuite.
+
+### Double authentification (MFA)
+
+Elle est imposée aux trois comptes. Il faut un téléphone avec une application d'authentification (Google Authenticator, Microsoft Authenticator, FreeOTP…).
+
+1. **Première connexion** : après le mot de passe, Keycloak affiche un QR code. Le scanner, saisir le code à 6 chiffres, valider.
+2. **Connexions suivantes** : mot de passe, puis code affiché par l'application.
+3. Chaque compte a sa propre entrée dans l'application : trois entrées pour les trois rôles.
+
+**Sans téléphone** : mettre `MFA_REQUIRED=false` dans `.env`, puis `docker compose up -d keycloak-init`. À réserver aux tests ; cela n'enlève pas la MFA d'un compte qui l'a déjà configurée.
+
+**Après un `docker compose down`** : les comptes Keycloak sont recréés au démarrage suivant. Supprimer les anciennes entrées de l'application et scanner le nouveau QR code. Un simple `docker compose stop` puis `start` conserve les inscriptions.
 
 ## 6. Scénarios de test
 
@@ -117,7 +129,7 @@ Utiliser deux navigateurs différents (ou un onglet normal + une fenêtre de nav
 
 **Navigateur A — Auditeur** (`/grc`, compte `auditeur@cybertrust.inc`) : dans « Tableau de bord », cliquer sur « Nouveau client » et remplir le panneau (organisation, secteur, domaine, email du client, offre).
 
-**Navigateur B — Client** (`/`, compte `direction@entreprise-client.dj`) : le dossier créé par l'auditeur apparaît (preuve qu'il vient bien de la base de données partagée, pas d'un stockage local au navigateur A). Cliquer sur « Lire et signer » (nom, fonction, phrase secrète), puis dans « Mes documents » sur « Déposer un document », en cochant les exigences que la pièce prouve.
+**Navigateur B — Client** (`/`, compte `direction@entreprise-client.dj`) : la boîte de réception signale la nouvelle offre créée par l'auditeur ; ouvrir le message (preuve qu'il vient bien de la base de données partagée, pas d'un stockage local au navigateur A). Cliquer sur « Lire et signer » (nom, fonction, phrase secrète), puis dans « Mes documents » sur « Déposer un document », en cochant les exigences que la pièce prouve.
 
 **Navigateur A — Auditeur** : la pièce déposée par le client est visible ; la valider dans « Preuves & conformité », choisir le dossier actif en haut de la page, répondre aux six contrôles et enregistrer l'évaluation (elle alimente le score du rapport client) ; puis, dans « Dossiers, offres & RSSI », rédiger une synthèse réelle et la transmettre au RSSI.
 

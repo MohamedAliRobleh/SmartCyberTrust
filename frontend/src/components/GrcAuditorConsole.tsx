@@ -8,6 +8,8 @@ import { OidcErrorBanner } from "./OidcErrorBanner";
 import { AsmScannerModule, ConvertedGrcRisk } from "./AsmScannerModule";
 import { SovereignAiCopilot } from "./SovereignAiCopilot";
 import { PassphraseModal } from "./PassphraseModal";
+import { ArrivalToast } from "./ArrivalToast";
+import { NotificationBell } from "./NotificationBell";
 import { Avatar } from "./grc/Avatar";
 import { DashboardTab } from "./grc/DashboardTab";
 import { EngagementsTab } from "./grc/EngagementsTab";
@@ -20,6 +22,8 @@ import { createAuthFetch } from "@/lib/apiClient";
 import { encryptAndUploadZeroKnowledge, downloadAndDecryptVaultFile, WrongPassphraseError } from "@/lib/zeroKnowledgeCrypto";
 import { keycloakLinks, logoutKeycloakSSO, exchangeOidcCode, refreshAccessToken } from "@/lib/oidcAuth";
 import { Engagement, listEngagements } from "@/lib/engagementsApi";
+import { StaffNotification, buildStaffNotifications } from "@/lib/staffNotifications";
+import { useNotifications } from "@/lib/useNotifications";
 import { VaultDocument, listVaultDocuments, reviewEvidence } from "@/lib/vaultApi";
 
 type NavItem = { id: NavId; label: string; icon: React.ElementType; count?: number };
@@ -104,10 +108,12 @@ export function GrcAuditorConsole() {
   const [vaultDocs, setVaultDocs] = useState<VaultDocument[]>([]);
   const [asmRisks, setAsmRisks] = useState<ConvertedGrcRisk[]>([]);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState({ engagements: false, vault: false });
 
   const refreshEngagements = useCallback(async () => {
     try {
       setEngagements(await listEngagements(authFetch));
+      setLoaded((l) => (l.engagements ? l : { ...l, engagements: true }));
     } catch (err: any) {
       setDataError(err.message || "Impossible de charger les dossiers clients.");
     }
@@ -116,6 +122,7 @@ export function GrcAuditorConsole() {
   const refreshVault = useCallback(async () => {
     try {
       setVaultDocs(await listVaultDocuments(authFetch));
+      setLoaded((l) => (l.vault ? l : { ...l, vault: true }));
     } catch (err: any) {
       setDataError(err.message || "Impossible de charger le coffre-fort.");
     }
@@ -129,6 +136,12 @@ export function GrcAuditorConsole() {
   }, [authenticated, activeNav, refreshEngagements, refreshVault]);
 
   const isRssi = useMemo(() => readRoles(accessToken).includes("SUPER_ADMIN"), [accessToken]);
+  const refreshAll = useCallback(() => { refreshEngagements(); refreshVault(); }, [refreshEngagements, refreshVault]);
+  const notifications = useMemo(() => buildStaffNotifications(engagements, vaultDocs, isRssi, userEmail), [engagements, vaultDocs, isRssi, userEmail]);
+  const { isUnread, unread, markRead, arrival, dismissArrival } = useNotifications({
+    email: userEmail, messages: notifications, ready: authenticated && loaded.engagements && loaded.vault,
+    refresh: refreshAll, pageTitle: "Console GRC CyberTrust",
+  });
   const active = engagements.find((e) => e.id === activeId) ?? null;
   const docs = active ? vaultDocs.filter((d) => d.org_id === active.org_id) : vaultDocs;
 
@@ -136,6 +149,13 @@ export function GrcAuditorConsole() {
     setActiveNav(id);
     setMenuOpen(false);
     window.scrollTo({ top: 0 });
+  };
+
+  const openNotification = (n: StaffNotification) => {
+    dismissArrival();
+    markRead([n.id]);
+    setActiveId(n.engagementId);
+    goTo(n.target);
   };
 
   const handleReviewEvidence = async (docId: string, status: "Validée" | "Rejetée") => {
@@ -273,7 +293,7 @@ export function GrcAuditorConsole() {
         </div>
       </aside>
 
-      <div className={`sticky top-0 z-20 flex min-h-14 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2 dark:border-slate-800 dark:bg-[#0A1526] sm:px-8 ${usesContext ? "" : "lg:hidden"}`}>
+      <div className="sticky top-0 z-20 flex min-h-14 items-center gap-3 border-b border-slate-200 bg-white px-4 py-2 dark:border-slate-800 dark:bg-[#0A1526] sm:px-8">
         <button onClick={() => setMenuOpen(!menuOpen)} aria-label={menuOpen ? "Fermer le menu" : "Ouvrir le menu"} aria-expanded={menuOpen} className="rounded-md p-2 hover:bg-slate-100 dark:hover:bg-slate-800 lg:hidden">
           {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
         </button>
@@ -286,6 +306,13 @@ export function GrcAuditorConsole() {
             </select>
           </div>
         )}
+        <div className="ml-auto">
+          <NotificationBell
+            messages={notifications} isUnread={isUnread} onOpen={openNotification}
+            onReadAll={() => markRead(unread.map((n) => n.id))}
+            footerLabel="Voir le tableau de bord" onFooter={() => goTo("dashboard")}
+          />
+        </div>
       </div>
 
       <main className="mx-auto w-full max-w-[1240px] space-y-6 px-4 py-7 sm:px-8">
@@ -329,6 +356,7 @@ export function GrcAuditorConsole() {
       </main>
 
       <input ref={fileInputRef} type="file" onChange={handleVaultFileChosen} className="hidden" />
+      {arrival && <ArrivalToast message={arrival} onOpen={() => openNotification(arrival)} onClose={dismissArrival} />}
       {passphraseTask && (
         <PassphraseModal
           mode={passphraseTask.mode}

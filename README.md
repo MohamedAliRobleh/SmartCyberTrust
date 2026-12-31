@@ -7,4 +7,4 @@ Plateforme souveraine d'audit de conformité (ISO 27001 / NIST CSF 2.0), de surv
 ## Architecture (code réel, voir `docs/ETAT_REEL.md` pour le détail)
 - `frontend/` : Next.js 14, TypeScript, Tailwind CSS ; chiffrement Zero-Knowledge (Web Crypto API, AES-256-GCM) côté navigateur.
 - `backend/` : FastAPI (Python 3.12, SQLAlchemy, PostgreSQL + Row-Level Security forcée). Le scan ASM s'exécute de façon synchrone dans le processus API (pas de file Celery séparée pour l'instant — `redis` tourne dans `docker-compose.yml` mais n'est pas encore utilisé par le code).
-- `infra/` : Docker Compose, Caddy (reverse-proxy + TLS 1.3 local), Keycloak (IAM/SSO, MFA TOTP disponible), PostgreSQL 16 + pgvector, RustFS (stockage S3 pour le coffre-fort chiffré), Ollama (copilote IA souverain).
+- `infra/` : Docker Compose, Caddy (reverse-proxy + TLS 1.3 local), Keycloak (IAM/SSO, MFA TOTP imposée par défaut), PostgreSQL 16 + pgvector, RustFS (stockage S3 pour le coffre-fort chiffré), Ollama (copilote IA souverain).
