@@ -28,6 +28,8 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-S
     -- cote serveur) ; le GRANT UPDATE/DELETE ci-dessus reste sans effet pratique sur cette table
     -- mais est retire explicitement pour que le principe du moindre privilege soit visible au GRANT.
     REVOKE UPDATE, DELETE ON audit_logs FROM $APP_DB_USER;
+    -- Cles BIGSERIAL : sans ce droit, tout INSERT dans ces deux tables est refuse.
+    GRANT USAGE ON SEQUENCE audit_logs_seq_id_seq, rag_knowledge_chunks_id_seq TO $APP_DB_USER;
 
     -- RLS forcee : s'applique meme si $APP_DB_USER devenait un jour proprietaire des tables.
     ALTER TABLE engagements FORCE ROW LEVEL SECURITY;

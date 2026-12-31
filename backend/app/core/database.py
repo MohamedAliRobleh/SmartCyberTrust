@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import uuid
 from datetime import datetime, timezone
@@ -7,6 +8,8 @@ from typing import Optional
 from sqlalchemy import create_engine, Column, String, Integer, Boolean, DateTime, JSON, ForeignKey, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from fastapi import HTTPException
+
+logger = logging.getLogger(__name__)
 
 # Le backend se connecte avec un role applicatif distinct du proprietaire des tables
 # (APP_DB_USER, cree par infra/postgres/04_app_role_rls.sh) : la RLS forcee sur les tables
@@ -168,7 +171,7 @@ def set_rls_session(db: Session, email: str, roles: list[str]) -> None:
     suivante qui reutiliserait la meme connexion du pool."""
     is_staff = any(r in ("AUDITOR", "SUPER_ADMIN") for r in roles)
     db.execute(text("SELECT set_config('app.is_staff', :v, true)"), {"v": "true" if is_staff else "false"})
-    org_id = "" if is_staff else (resolve_tenant_org_id(db, email, "CLIENT_RSSI") or "")
+    org_id = "" if is_staff else str(resolve_tenant_org_id(db, email, "CLIENT_RSSI") or "")
     db.execute(text("SELECT set_config('app.current_org_id', :v, true)"), {"v": org_id})
 
 
@@ -207,4 +210,7 @@ def write_audit_log(
         )
         db.commit()
     except Exception:
+        logger.exception("Echec d'ecriture du journal d'audit (%s)", action)
+        # Detacher avant rollback : il expire les objets, dont la relecture serait bloquee par la RLS.
+        db.expunge_all()
         db.rollback()

@@ -210,6 +210,7 @@ def sign_nda(
     engagement.nda_signed_at = datetime.now(timezone.utc)
     engagement.nda_object_key = payload.nda_object_key
     engagement.nda_sha256 = payload.nda_sha256
+    db.flush()
     db.refresh(engagement)
     db.commit()
 
@@ -233,6 +234,7 @@ def submit_audit(
     engagement.stage = "EN_ATTENTE_VALIDATION_RSSI"
     engagement.auditor_summary = payload.summary
     engagement.auditor_submitted_at = datetime.now(timezone.utc)
+    db.flush()
     db.refresh(engagement)
     db.commit()
 
@@ -272,6 +274,7 @@ async def rssi_validate(
     engagement.rssi_signed_by = f"{user.email} (RSSI/COMSI — CyberTrust inc)"
     engagement.rssi_validated_at = validated_at
     engagement.report_signature_sha256 = signature_sha256
+    db.flush()
     db.refresh(engagement)
     db.commit()
 
