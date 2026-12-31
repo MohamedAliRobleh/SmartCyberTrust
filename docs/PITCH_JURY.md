@@ -7,8 +7,8 @@ La transformation numérique des institutions publiques, banques, opérateurs t�
 Développée par **CyberTrust - CT inc**, la plateforme réunit 4 capacités clés dans un environnement souverain :
 1. **Audit GRC Dynamique :** Calcul instantané du score de maturité cyber et génération d'un plan d'action priorisé.
 2. **Scanner ASM en Direct :** Vérification automatisée et non-intrusive de la surface d'attaque externe (certificats TLS 1.3, anti-usurpation email SPF/DMARC, en-têtes HTTP).
-3. **Cartographie des Données :** Registre des traitements permettant d'inventorier et classifier les actifs critiques.
-4. **Coffre-Fort Zero-Knowledge :** Partage et archivage chiffré de bout en bout (AES-256-GCM côté client) garantissant une confidentialité absolue.
+3. **Cartographie des Données (démonstration de principe) :** Illustration des silos et flux Zero Trust à isoler ; le registre des traitements connecté aux données réelles de l'organisation est sur la feuille de route (voir `docs/ETAT_REEL.md`).
+4. **Coffre-Fort Zero-Knowledge :** Partage et archivage chiffré de bout en bout (AES-256-GCM côté client) : le serveur ne détient jamais la phrase secrète ni la clé de déchiffrement, seulement des blobs chiffrés.
 
 ## 3. Modèle Économique & Déploiement
 - **Offre Découverte (Gratuite) :** Diagnostic de maturité GRC de base et scan ASM rapide pour sensibiliser les PME.

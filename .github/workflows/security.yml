@@ -1,0 +1,112 @@
+name: Securite (Gitleaks + Semgrep + Trivy)
+
+# Durcissement Etape 4 : chaine CI de securite minimale, executee sur chaque push/PR.
+# N'empeche pas un build de passer si l'outil lui-meme echoue a s'executer (continue-on-error
+# sur les etapes de scan) mais fait remonter les resultats dans l'onglet Security de GitHub
+# (SARIF) et en artefact telechargeable, pour revue humaine avant un futur deploiement reel.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  gitleaks:
+    name: Secrets (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan des secrets commits
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  semgrep:
+    name: Analyse statique (Semgrep)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      - name: semgrep --config auto
+        run: semgrep scan --config auto --sarif --output semgrep.sarif || true
+      - name: Publie les resultats dans l'onglet Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: semgrep.sarif
+
+  trivy-images:
+    name: Vulnerabilites images Docker (Trivy)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build de l'image ${{ matrix.service }}
+        run: docker build -t ct-${{ matrix.service }}:ci ./${{ matrix.service }}
+      - name: Scan Trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ct-${{ matrix.service }}:ci
+          format: sarif
+          output: trivy-${{ matrix.service }}.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "0" # releve sans faire echouer le build : triage humain, pas de blocage automatique le jour du depot
+      - name: Publie les resultats dans l'onglet Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-${{ matrix.service }}.sarif
+          category: trivy-${{ matrix.service }}
+
+  trivy-fs:
+    name: Vulnerabilites dependances (Trivy fs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan du depot (requirements.txt, package-lock.json)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: sarif
+          output: trivy-fs.sarif
+          severity: CRITICAL,HIGH
+          exit-code: "0"
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+  build-check:
+    name: Build backend + frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend (verifie que l'image Docker se construit)
+        run: docker build -t ct-backend:ci ./backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: npm ci
+        working-directory: frontend
+        run: npm ci
+      - name: tsc --noEmit
+        working-directory: frontend
+        run: npx tsc --noEmit
+      - name: next build
+        working-directory: frontend
+        run: npm run build

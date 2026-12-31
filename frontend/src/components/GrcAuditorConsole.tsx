@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import {
   Home, FileCheck2, Radar, Share2, Briefcase, FileSpreadsheet, Settings,
   Sun, Moon, FileDown, Globe, Database, Users, Server, Smartphone,
-  FolderOpen, LogOut,
+  FolderOpen, LogOut, AlertTriangle,
 } from "lucide-react";
 import { CyberTrustLogo } from "./CyberTrustLogo";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -235,7 +235,7 @@ export function GrcAuditorConsole() {
     { id: "dashboard", label: "Tableau de bord", icon: <Home className="w-4 h-4" /> },
     { id: "audits", label: "Audits & Maillage GRC", icon: <FileCheck2 className="w-4 h-4" /> },
     { id: "asm", label: "Scanner ASM", icon: <Radar className="w-4 h-4" /> },
-    { id: "datamap", label: "Cartographie Données", icon: <Share2 className="w-4 h-4" /> },
+    { id: "datamap", label: "Cartographie Données (Démo)", icon: <Share2 className="w-4 h-4" /> },
     { id: "vault", label: "Coffre-Fort Silo", icon: <Briefcase className="w-4 h-4" /> },
     { id: "reports", label: "Dossiers & Validation RSSI", icon: <FileSpreadsheet className="w-4 h-4" /> },
     { id: "settings", label: "Gouvernance IAM", icon: <Settings className="w-4 h-4" /> },
@@ -462,6 +462,10 @@ export function GrcAuditorConsole() {
               <div><h1 className="text-2xl font-extrabold">Cartographie des Flux de Données Sensibles</h1><p className="text-sm text-slate-500 mt-1">Isolation des silos et flux Zero Trust</p></div>
               <LangThemeControls />
             </header>
+            <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-700 p-4 text-sm text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+              <p><strong>Démonstration :</strong> cette vue illustre le principe (silos, flux Zero Trust) avec un schéma fixe, pas encore un inventaire réel des flux de données de l&apos;organisation sélectionnée. Feuille de route : registre des traitements connecté aux organisations/engagements réels.</p>
+            </div>
             <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 p-6 shadow-sm grid grid-cols-1 md:grid-cols-2 gap-6 text-sm">
               <div className="space-y-3">
                 <div className="p-4 rounded-xl border border-slate-200 flex items-center gap-3 font-bold"><Globe className="w-5 h-5 text-blue-600" /> Portail Web Public</div>
