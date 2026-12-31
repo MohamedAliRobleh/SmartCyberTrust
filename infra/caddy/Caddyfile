@@ -1,22 +1,45 @@
-:8080 {
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
-        Content-Security-Policy "default-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' http://localhost:8000 http://localhost:8080;"
-        X-Frame-Options "DENY"
-        X-Content-Type-Options "nosniff"
-        Referrer-Policy "strict-origin-when-cross-origin"
-        -Server
-    }
+{
+	# CA interne Caddy : certificats TLS 1.3 reels generes localement (pas de
+	# CA publique possible pour un domaine localhost) — constat #17.
+	local_certs
+}
 
-    handle /api/* {
-        reverse_proxy backend:8000
-    }
+# Redirection permanente de tout le trafic HTTP clair vers HTTPS.
+http://localhost:8080 {
+	redir https://localhost:8443{uri} permanent
+}
 
-    handle /health {
-        reverse_proxy backend:8000
-    }
+https://localhost:8443 {
+	tls internal
 
-    handle {
-        reverse_proxy frontend:3000
-    }
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		# 'unsafe-eval' retire (constat #17 / Etape 4) : un bundle Next.js de production
+		# n'en a pas besoin. 'unsafe-inline' reste necessaire tant que les scripts/styles
+		# injectes par Next ne portent pas de nonce (roadmap : CSP par nonce, voir ETAT_REEL.md).
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		X-Frame-Options "DENY"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+
+	handle /health {
+		reverse_proxy backend:8000
+	}
+
+	# Keycloak passe par la meme origine HTTPS que le reste de l'application : sans ca,
+	# le navigateur bloque en mixed-content l'echange de jeton (fetch https -> http).
+	handle /auth/* {
+		reverse_proxy keycloak:8080
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
 }

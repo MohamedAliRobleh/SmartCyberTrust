@@ -1,6 +1,12 @@
 export type PortalAudience = "grc" | "portal";
 
-const KC_ISSUER = "http://localhost:8180/auth/realms/cybertrust";
+// Keycloak est servi sous la MEME origine HTTPS que l'application (reverse-proxy Caddy
+// /auth/* -> keycloak:8080) : un appel direct a un autre port en http://, depuis une page
+// https://, serait bloque en mixed-content lors de l'echange du jeton (fetch, pas une
+// simple navigation de page).
+function kcIssuer(): string {
+  return `${window.location.origin}/auth/realms/cybertrust`;
+}
 
 function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -34,7 +40,7 @@ export async function loginWithKeycloakSSO(portal: PortalAudience = "grc") {
   sessionStorage.setItem("ct_oidc_nonce", nonce);
   sessionStorage.setItem("ct_oidc_portal", portal);
 
-  const url = new URL(`${KC_ISSUER}/protocol/openid-connect/auth`);
+  const url = new URL(`${kcIssuer()}/protocol/openid-connect/auth`);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("response_type", "code");
@@ -67,7 +73,7 @@ export async function exchangeOidcCode(code: string, returnedState: string | nul
     code_verifier: verifier,
   });
 
-  const res = await fetch(`${KC_ISSUER}/protocol/openid-connect/token`, {
+  const res = await fetch(`${kcIssuer()}/protocol/openid-connect/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: body.toString(),
@@ -94,7 +100,7 @@ export async function exchangeOidcCode(code: string, returnedState: string | nul
 
 export function logoutKeycloakSSO(portal: PortalAudience = "grc", idToken?: string) {
   const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
-  const url = new URL(`${KC_ISSUER}/protocol/openid-connect/logout`);
+  const url = new URL(`${kcIssuer()}/protocol/openid-connect/logout`);
   url.searchParams.set("client_id", clientId);
   url.searchParams.set("post_logout_redirect_uri", `${window.location.origin}/`);
   if (idToken) url.searchParams.set("id_token_hint", idToken);

@@ -1,4 +1,8 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+// Vide par defaut = chemin relatif (meme origine que la page, via le reverse-proxy Caddy
+// /api/* -> backend:8000). Sert directement http://localhost:8000 casserait le HTTPS du
+// gateway (mixed-content bloque par le navigateur) et obligerait a gerer CORS pour rien.
+// Ne definir NEXT_PUBLIC_API_URL que pour un usage hors gateway (ex : next dev seul).
+export const API_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
 export type AuthFetch = (path: string, init?: RequestInit) => Promise<Response>;
 

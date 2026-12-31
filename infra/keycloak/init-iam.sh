@@ -46,8 +46,8 @@ create_spa_client() {
       -s publicClient=true \
       -s standardFlowEnabled=true \
       -s directAccessGrantsEnabled=false \
-      -s 'redirectUris=["http://localhost:8080/*","http://localhost:3000/*"]' \
-      -s 'webOrigins=["http://localhost:8080","http://localhost:3000"]' \
+      -s 'redirectUris=["https://localhost:8443/*","http://localhost:3000/*"]' \
+      -s 'webOrigins=["https://localhost:8443","http://localhost:3000"]' \
       -s 'attributes={"pkce.code.challenge.method":"S256"}'
     echo "Client $CLIENT_ID cree."
   else
