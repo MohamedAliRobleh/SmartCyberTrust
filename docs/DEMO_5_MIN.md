@@ -6,7 +6,7 @@ Prérequis : plateforme démarrée (`docker compose up -d --build`, voir `docs/G
 
 ## Minute 1 — Le problème et l'authentification réelle (pas de maquette)
 
-Montrer l'écran de connexion de la console GRC : **un seul bouton, « Authentification Unique Keycloak SSO + MFA »** — aucun champ mot de passe sur cette page. Se connecter avec le compte auditeur. Message : *« Chaque rôle (auditeur, RSSI, client) passe par un fournisseur d'identité réel, Keycloak, pas par un formulaire qui accepterait n'importe quoi. »*
+Montrer l'écran de connexion de la console GRC : **un seul bouton, « Authentification Unique Keycloak SSO »** — aucun champ mot de passe sur cette page. Se connecter avec le compte auditeur. Message : *« Chaque rôle (auditeur, RSSI, client) passe par un fournisseur d'identité réel, Keycloak, pas par un formulaire qui accepterait n'importe quoi. »*
 
 ## Minute 2 — Créer un dossier client et scanner sa surface d'attaque
 
@@ -14,7 +14,7 @@ Dans la console auditeur : créer un nouveau dossier (organisation + domaine **d
 
 ## Minute 3 — Le client signe et dépose une preuve chiffrée (Zero-Knowledge)
 
-Basculer sur le portail client (second navigateur/profil, compte client). Le nouveau dossier apparaît : *« Il vient de PostgreSQL, pas du navigateur de l'auditeur. »* Signer le NDA (phrase secrète saisie à l'instant). Déposer un fichier dans le coffre-fort avec une phrase secrète. Message : *« Le chiffrement AES-256-GCM se fait dans ce navigateur, avant l'envoi. Le serveur ne reçoit jamais la phrase secrète ni la clé — seulement un blob chiffré. »*
+Basculer sur le portail client (second navigateur/profil, compte client). Le nouveau dossier apparaît : *« Il vient de PostgreSQL, pas du navigateur de l'auditeur. »* Cliquer sur « Lire et signer » pour le NDA (phrase secrète saisie à l'instant). Dans « Mes documents », déposer un fichier avec une phrase secrète. Message : *« Le chiffrement AES-256-GCM se fait dans ce navigateur, avant l'envoi. Le serveur ne reçoit jamais la phrase secrète ni la clé — seulement un blob chiffré. »*
 
 ## Minute 4 — L'auditeur valide, le RSSI livre, le client reçoit un vrai rapport
 

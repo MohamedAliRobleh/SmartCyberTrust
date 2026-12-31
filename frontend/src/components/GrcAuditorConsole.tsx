@@ -188,7 +188,7 @@ export function GrcAuditorConsole() {
   // Seul le vrai SSO Keycloak (PKCE) accorde une session ; aucun lien vers le portail client.
   if (!authenticated) {
     return (
-      <div className="min-h-screen flex flex-col bg-[#060D1A]">
+      <div className="flex min-h-screen flex-col">
         <OidcErrorBanner externalError={authError} onClear={() => setAuthError(null)} />
         <AuthPortalScreen portalType="grc" hideBackLink />
       </div>

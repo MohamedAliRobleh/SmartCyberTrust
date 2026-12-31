@@ -117,13 +117,13 @@ Utiliser deux navigateurs différents (ou un onglet normal + une fenêtre de nav
 
 **Navigateur A — Auditeur** (`/grc`, compte `auditeur@cybertrust.inc`) : dans « Tableau de bord », cliquer sur « Nouveau client » et remplir le panneau (organisation, secteur, domaine, email du client, offre).
 
-**Navigateur B — Client** (`/`, compte `direction@entreprise-client.dj`) : le dossier créé par l'auditeur apparaît (preuve qu'il vient bien de la base de données partagée, pas d'un stockage local au navigateur A). Signer le NDA, déposer une pièce chiffrée dans le coffre-fort.
+**Navigateur B — Client** (`/`, compte `direction@entreprise-client.dj`) : le dossier créé par l'auditeur apparaît (preuve qu'il vient bien de la base de données partagée, pas d'un stockage local au navigateur A). Cliquer sur « Lire et signer » (nom, fonction, phrase secrète), puis dans « Mes documents » sur « Déposer un document », en cochant les exigences que la pièce prouve.
 
 **Navigateur A — Auditeur** : la pièce déposée par le client est visible ; la valider dans « Preuves & conformité », choisir le dossier actif en haut de la page, répondre aux six contrôles et enregistrer l'évaluation (elle alimente le score du rapport client) ; puis, dans « Dossiers, offres & RSSI », rédiger une synthèse réelle et la transmettre au RSSI.
 
 **Compte RSSI** (`rssi@cybertrust.inc`, même navigateur ou un troisième) : valider avec un avis réel.
 
-**Navigateur B — Client** : télécharger le rapport PDF — il contient les vraies données de ce dossier précis, pas un gabarit fixe.
+**Navigateur B — Client** : dans « Mes rapports », télécharger le rapport PDF — il contient les vraies données de ce dossier précis, pas un gabarit fixe.
 
 ### 6.5 Vérification technique optionnelle (pour un testeur à l'aise avec les outils développeur)
 

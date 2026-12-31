@@ -1,561 +1,378 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import {
-  FileDown, Lock, Upload, History, Sparkles,
-  LogOut, Copy, Check, Download, Info, X,
-  ArrowRight, Tag, FileSignature, Award, AlertTriangle, Loader2,
-} from "lucide-react";
+import React, { useState, useEffect, useCallback } from "react";
+import { Check, Download, FileSignature, KeyRound, Loader2, LogOut, Plus, Upload } from "lucide-react";
 import { CyberTrustLogo } from "./CyberTrustLogo";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { PassphraseModal } from "./PassphraseModal";
+import { Avatar } from "./grc/Avatar";
+import { EmptyState, Notice, PanelHeader, Tag, Tone, formatDate, saveBlob } from "./grc/ui";
+import { SignNdaDrawer } from "./client/SignNdaDrawer";
+import { FRAMEWORKS, UploadDrawer } from "./client/UploadDrawer";
 import { AuthFetch } from "@/lib/apiClient";
-import {
-  encryptAndUploadZeroKnowledge, downloadAndDecryptVaultFile, WrongPassphraseError,
-} from "@/lib/zeroKnowledgeCrypto";
-import { GRC_REQUIREMENTS, GrcRequirement } from "@/lib/grcMeshStore";
-import { Engagement, listEngagements, signNda, downloadEngagementPdf } from "@/lib/engagementsApi";
-import { VaultDocument, listVaultDocuments } from "@/lib/vaultApi";
+import { downloadAndDecryptVaultFile } from "@/lib/zeroKnowledgeCrypto";
+import { GRC_REQUIREMENTS } from "@/lib/grcMeshStore";
+import { Engagement, EngagementStage, listEngagements, downloadEngagementPdf } from "@/lib/engagementsApi";
+import { keycloakLinks } from "@/lib/oidcAuth";
+import { ValidationStatus, VaultDocument, listVaultDocuments } from "@/lib/vaultApi";
 
-export function ClientPortalView({
-  clientEmail,
-  authFetch,
-  onLogout,
-}: {
+type TabId = "dossier" | "documents" | "reports";
+
+const STEPS = ["Offre", "Confidentialité", "Audit", "Avis du RSSI", "Rapport"];
+/** Etape en cours vue du client ; 5 = tout est termine. */
+const CURRENT_STEP: Record<EngagementStage, number> = {
+  OFFRE_ENVOYEE: 1, NDA_SIGNE_EN_COURS_AUDIT: 2, EN_ATTENTE_VALIDATION_RSSI: 3, LIVRE_AU_CLIENT: 5,
+};
+const HEADLINE: Record<EngagementStage, [string, string]> = {
+  OFFRE_ENVOYEE: ["Votre offre est prête à signer", "Lisez l'offre, puis signez l'accord de confidentialité pour lancer l'audit."],
+  NDA_SIGNE_EN_COURS_AUDIT: ["Votre audit est en cours", "Déposez les documents qui prouvent vos pratiques. L'auditeur valide ou refuse chacun d'eux."],
+  EN_ATTENTE_VALIDATION_RSSI: ["Votre audit attend l'avis du RSSI", "L'auditeur a remis sa synthèse. Vous n'avez rien à faire pour le moment."],
+  LIVRE_AU_CLIENT: ["Votre rapport d'audit est disponible", "Le RSSI a rendu son avis. Vous pouvez télécharger le rapport."],
+};
+const statusTone = (s: ValidationStatus): Tone => (s === "Validée" ? "good" : s === "Rejetée" ? "bad" : "wait");
+const statusLabel: Record<ValidationStatus, string> = { "Validée": "Validé", "Rejetée": "Refusé", "Proposée": "En attente" };
+
+/** Le stockage ajoute .enc au nom d'origine ; inutile pour le client. */
+const displayName = (d: VaultDocument) => d.name.replace(/\.enc$/, "");
+
+/** Fil du dossier : meme motif que la chaine de validation de la console GRC. */
+function Progress({ current }: { current: number }) {
+  return (
+    <div>
+      <ol aria-label="Avancement du dossier" className="grid grid-cols-5">
+        {STEPS.map((label, i) => {
+          const done = i < current;
+          const active = i === current;
+          return (
+            <li key={label} className="relative" aria-current={active ? "step" : undefined}>
+              {i < STEPS.length - 1 && <span aria-hidden className={`absolute left-5 right-0 top-[18px] h-0.5 ${done ? "bg-emerald-500" : "bg-slate-600"}`} />}
+              <span className={`relative flex h-[38px] w-[38px] items-center justify-center rounded-full ${
+                done ? "bg-emerald-500 text-slate-950" : active ? "border-2 border-amber-400 bg-[#0A192F] ring-4 ring-amber-400/20" : "border-2 border-slate-600 bg-[#0A192F]"
+              }`}>
+                {done ? <Check className="h-5 w-5" strokeWidth={3} aria-hidden /> : active ? <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> : null}
+              </span>
+              <span className={`mt-2.5 hidden text-sm sm:block ${done || active ? "font-semibold text-white" : "text-slate-400"}`}>
+                {label}<span className="sr-only">{done ? " (terminé)" : active ? " (en cours)" : " (à venir)"}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="mt-3 text-sm text-slate-300 sm:hidden">{current >= STEPS.length ? "Toutes les étapes sont terminées" : `Étape ${current + 1} sur ${STEPS.length} : ${STEPS[current]}`}</p>
+    </div>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-0.5 px-5 py-3.5 text-sm sm:grid-cols-[170px_minmax(0,1fr)] sm:gap-6">
+      <dt className="muted">{label}</dt>
+      <dd className="min-w-0 break-words font-semibold">{children}</dd>
+    </div>
+  );
+}
+
+export function ClientPortalView({ clientEmail, authFetch, onLogout }: {
   clientEmail: string;
   authFetch: AuthFetch;
   onLogout: () => void;
 }) {
-  const [tab, setTab] = useState<"offers" | "vault" | "history">("offers");
-  const fileRef = useRef<HTMLInputElement>(null);
-
+  const [tab, setTab] = useState<TabId>("dossier");
+  const [loading, setLoading] = useState(true);
   const [engagements, setEngagements] = useState<Engagement[]>([]);
-  const [clientFiles, setClientFiles] = useState<VaultDocument[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const [signingEngagement, setSigningEngagement] = useState<Engagement | null>(null);
-  const [signerName, setSignerName] = useState("Directeur Général / Représentant Légal");
-  const [signerRole, setSignerRole] = useState("Direction Générale");
-  const [ndaAgreed, setNdaAgreed] = useState(false);
-  const [ndaPassphrase, setNdaPassphrase] = useState("");
-  const [signingBusy, setSigningBusy] = useState(false);
-  const [signingError, setSigningError] = useState<string | null>(null);
-
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [metadataDoc, setMetadataDoc] = useState<VaultDocument | null>(null);
-  const [selectedReqDetail, setSelectedReqDetail] = useState<GrcRequirement | null>(null);
-  const [selectedReqCodes, setSelectedReqCodes] = useState<string[]>(["ISO A.5.15", "NIST PR.AA", "ANC-07"]);
+  const [docs, setDocs] = useState<VaultDocument[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [signing, setSigning] = useState(false);
+  const [uploadCodes, setUploadCodes] = useState<string[] | null>(null);
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
-
-  type PassphraseTask = { mode: "encrypt"; file: File } | { mode: "decrypt"; doc: VaultDocument };
-  const [passphraseTask, setPassphraseTask] = useState<PassphraseTask | null>(null);
-  const [passphraseBusy, setPassphraseBusy] = useState(false);
-  const [passphraseError, setPassphraseError] = useState<string | null>(null);
+  const [decryptDoc, setDecryptDoc] = useState<VaultDocument | null>(null);
+  const [decryptBusy, setDecryptBusy] = useState(false);
+  const [decryptError, setDecryptError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [eng, docs] = await Promise.all([listEngagements(authFetch), listVaultDocuments(authFetch)]);
+      const [eng, files] = await Promise.all([listEngagements(authFetch), listVaultDocuments(authFetch)]);
       setEngagements(eng);
-      setClientFiles(docs.filter((d) => !d.is_nda));
+      setDocs(files);
     } catch (err: any) {
-      setLoadError(err.message || "Impossible de charger votre dossier.");
+      setError(err.message || "Votre dossier n'a pas pu être chargé. Rechargez la page.");
+    } finally {
+      setLoading(false);
     }
   }, [authFetch]);
 
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+  // Recharge a chaque changement d'onglet : l'auditeur et le RSSI agissent depuis d'autres navigateurs.
+  useEffect(() => { refresh(); }, [refresh, tab]);
 
-  const handleConfirmNdaAndAccept = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!signingEngagement || !ndaAgreed || ndaPassphrase.length < 8) return;
-    setSigningBusy(true);
-    setSigningError(null);
+  const eng = engagements.find((e) => e.id === selectedId) ?? engagements[0] ?? null;
+  const files = docs.filter((d) => !d.is_nda);
+  const ndaDoc = eng ? docs.find((d) => d.is_nda && d.engagement_id === eng.id) : undefined;
+  const delivered = engagements.filter((e) => e.stage === "LIVRE_AU_CLIENT");
+
+  const downloadReport = async (e: Engagement) => {
+    setPdfBusyId(e.id);
+    setError(null);
     try {
-      const signedAt = new Date().toLocaleString("fr-CA");
-      const ndaText = [
-        "ACCORD DE NON-DIVULGATION & CONFIDENTIALITÉ (NDA) — CYBERTRUST INC",
-        `Dossier : ${signingEngagement.id} (${signingEngagement.company_name} - ${signingEngagement.tenant_code})`,
-        `Offre acceptée : ${signingEngagement.offer_title}`,
-        `Signataire : ${signerName} (${signerRole}) — ${clientEmail}`,
-        `Date et heure : ${signedAt}`,
-        "Engagement : Protection stricte des données d'audit, chiffrement AES-256-GCM et isolement silo S3.",
-      ].join("\n");
-
-      const ndaFile = new File([ndaText], `NDA_Signe_${signingEngagement.company_name.replace(/\s+/g, "_")}.txt`, { type: "text/plain" });
-      const uploaded = await encryptAndUploadZeroKnowledge(
-        ndaFile,
-        ndaFile.name,
-        ndaPassphrase,
-        "NDA Signé — Silo S3",
-        authFetch,
-        { engagementId: signingEngagement.id, isNda: true }
-      );
-
-      await signNda(authFetch, signingEngagement.id, {
-        signer_name: signerName,
-        signer_role: signerRole,
-        nda_object_key: uploaded.id,
-        nda_sha256: uploaded.sha256_hash,
-      });
-
-      setSigningEngagement(null);
-      setNdaPassphrase("");
-      setNdaAgreed(false);
-      await refresh();
-      setTab("vault");
+      saveBlob(await downloadEngagementPdf(authFetch, e.id), `Rapport_Audit_CyberTrust_${e.company_name.replace(/\s+/g, "_")}.pdf`);
     } catch (err: any) {
-      setSigningError(err.message || "Échec de la signature du NDA.");
-    } finally {
-      setSigningBusy(false);
-    }
-  };
-
-  const toggleReqCode = (code: string) => {
-    setSelectedReqCodes((prev) => (prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]));
-  };
-
-  const handleCopyHash = async (doc: VaultDocument) => {
-    try {
-      await navigator.clipboard.writeText(doc.sha256_hash);
-    } catch {}
-    setCopiedId(doc.id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
-
-  const handleFileChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setPassphraseError(null);
-    setPassphraseTask({ mode: "encrypt", file });
-  };
-
-  const handlePassphraseSubmit = async (passphrase: string) => {
-    if (!passphraseTask) return;
-    setPassphraseBusy(true);
-    setPassphraseError(null);
-    try {
-      if (passphraseTask.mode === "encrypt") {
-        await encryptAndUploadZeroKnowledge(
-          passphraseTask.file,
-          passphraseTask.file.name,
-          passphrase,
-          "Preuve Client Silo S3",
-          authFetch,
-          { requirementCodes: selectedReqCodes.length > 0 ? selectedReqCodes : ["ISO A.5.1"] }
-        );
-        await refresh();
-      } else {
-        await downloadAndDecryptVaultFile(passphraseTask.doc, passphrase, authFetch);
-      }
-      setPassphraseTask(null);
-    } catch (err: any) {
-      setPassphraseError(err instanceof WrongPassphraseError ? err.message : err.message || "Échec de l'opération cryptographique.");
-    } finally {
-      setPassphraseBusy(false);
-    }
-  };
-
-  const handleDownloadDeliveredPdf = async (eng: Engagement) => {
-    setPdfBusyId(eng.id);
-    try {
-      const blob = await downloadEngagementPdf(authFetch, eng.id);
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `Rapport_Audit_CyberTrust_${eng.company_name.replace(/\s+/g, "_")}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setLoadError(err.message || "Échec du téléchargement du rapport.");
+      setError(err.message || "Le rapport n'a pas pu être téléchargé. Réessayez.");
     } finally {
       setPdfBusyId(null);
     }
   };
 
-  const deliveredEngagements = engagements.filter((e) => e.stage === "LIVRE_AU_CLIENT");
+  const decrypt = async (passphrase: string) => {
+    if (!decryptDoc) return;
+    setDecryptBusy(true);
+    setDecryptError(null);
+    try {
+      await downloadAndDecryptVaultFile(decryptDoc, passphrase, authFetch);
+      setDecryptDoc(null);
+    } catch (err: any) {
+      setDecryptError(err.message || "Le fichier n'a pas pu être déchiffré.");
+    } finally {
+      setDecryptBusy(false);
+    }
+  };
+  const openDecrypt = (doc: VaultDocument) => { setDecryptError(null); setDecryptDoc(doc); };
+
+  const reportButton = (e: Engagement, className: string) => (
+    <button onClick={() => downloadReport(e)} disabled={pdfBusyId === e.id} className={className}>
+      {pdfBusyId === e.id ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Download className="h-5 w-5" aria-hidden />}Télécharger le rapport
+    </button>
+  );
+  const heroButton = "inline-flex items-center gap-2.5 rounded-full bg-white px-6 py-3 text-[15px] font-bold text-[#0A192F] transition-colors hover:bg-emerald-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white disabled:opacity-60";
+  const coverage = (code: string): [string, Tone] => {
+    const linked = files.filter((d) => d.requirement_codes.includes(code));
+    if (linked.some((d) => d.validation_status === "Validée")) return ["Couverte", "good"];
+    if (linked.some((d) => d.validation_status === "Proposée")) return ["En attente", "wait"];
+    return ["À fournir", "neutral"];
+  };
+
+  const tabs: { id: TabId; label: string; count?: number }[] = [
+    { id: "dossier", label: "Mon dossier" },
+    { id: "documents", label: "Mes documents", count: files.length },
+    { id: "reports", label: "Mes rapports", count: delivered.length },
+  ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-8 py-3.5 sticky top-0 z-20 shadow-xs">
-        <div className="max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div className="flex items-start sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-3 min-w-0">
-              <CyberTrustLogo size={40} />
-              <div className="min-w-0">
-                <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
-                  <span className="font-extrabold text-base text-slate-900 tracking-tight leading-none">
-                    CyberTrust <span className="text-emerald-600">inc</span>
-                  </span>
-                  <span className="w-fit px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wide bg-blue-50 text-blue-700 border border-blue-200">
-                    PORTAIL CLIENT ENTREPRISE
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500 truncate mt-1">
-                  Connecté : <strong className="text-slate-700">{clientEmail}</strong>
-                </p>
-              </div>
+    <div className="flex min-h-screen flex-col bg-[#F3F5F8] text-slate-900">
+      <div className="bg-[#0A192F] text-white">
+        <header className="mx-auto flex max-w-[1120px] flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-5 sm:px-8">
+          <div className="flex items-center gap-3">
+            <CyberTrustLogo size={36} />
+            <div>
+              <p className="font-bold leading-tight">CyberTrust inc</p>
+              <p className="text-[13px] text-slate-300">Espace client</p>
             </div>
-            <button onClick={onLogout} className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600">
-              <LogOut className="w-3.5 h-3.5" /> Quitter
-            </button>
           </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-slate-300">
+            <span className="hidden max-w-[240px] truncate md:block" title={clientEmail}>{clientEmail}</span>
+            <a href={keycloakLinks().account} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 hover:text-white"><KeyRound className="h-4 w-4" aria-hidden />Mon compte</a>
+            <button onClick={onLogout} className="inline-flex items-center gap-2 hover:text-white"><LogOut className="h-4 w-4" aria-hidden />Se déconnecter</button>
+          </div>
+        </header>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <nav className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/70">
-              <button onClick={() => setTab("offers")} className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${tab === "offers" ? "bg-[#0A192F] text-white" : "text-slate-600"}`}>
-                <Sparkles className="w-3.5 h-3.5 text-emerald-500" /> 1. Offres &amp; NDA ({engagements.length})
+        <div className="mx-auto max-w-[1120px] px-4 pt-6 sm:px-8 sm:pt-10">
+          {eng ? (
+            <>
+              <div className="flex items-center gap-3">
+                <Avatar name={eng.company_name} size={44} />
+                {engagements.length > 1 ? (
+                  <select aria-label="Choisir un dossier" value={eng.id} onChange={(e) => setSelectedId(e.target.value)} className="min-w-0 max-w-full rounded-md border border-slate-600 bg-[#0A192F] px-3 py-2 text-[15px] font-semibold text-white">
+                    {engagements.map((e) => <option key={e.id} value={e.id}>{e.company_name}, {e.offer_title}</option>)}
+                  </select>
+                ) : <p className="text-lg font-semibold">{eng.company_name}</p>}
+              </div>
+              <div className="mt-5 flex flex-wrap items-end justify-between gap-6">
+                <div className="max-w-2xl">
+                  <h1 className="text-balance text-3xl font-bold leading-[1.15] tracking-tight sm:text-[42px]">{HEADLINE[eng.stage][0]}</h1>
+                  <p className="mt-3 max-w-xl text-base text-slate-300">{HEADLINE[eng.stage][1]}</p>
+                </div>
+                {eng.stage === "OFFRE_ENVOYEE" && <button onClick={() => setSigning(true)} className={heroButton}><FileSignature className="h-5 w-5" aria-hidden />Lire et signer</button>}
+                {eng.stage === "NDA_SIGNE_EN_COURS_AUDIT" && <button onClick={() => setUploadCodes([])} className={heroButton}><Upload className="h-5 w-5" aria-hidden />Déposer un document</button>}
+                {eng.stage === "LIVRE_AU_CLIENT" && reportButton(eng, heroButton)}
+              </div>
+              <div className="mt-10"><Progress current={CURRENT_STEP[eng.stage]} /></div>
+            </>
+          ) : (
+            <>
+              <h1 className="text-3xl font-bold tracking-tight sm:text-[42px]">{loading ? "Chargement de votre dossier" : "Bienvenue dans votre espace"}</h1>
+              {!loading && <p className="mt-3 max-w-xl text-base text-slate-300">Aucune offre n&apos;est encore liée à {clientEmail}. Elle apparaîtra ici dès que votre auditeur l&apos;aura créée avec cette adresse.</p>}
+            </>
+          )}
+          <nav aria-label="Navigation principale" className="mt-10 flex gap-5 overflow-x-auto [scrollbar-width:none] sm:gap-9">
+            {tabs.map((t) => (
+              <button key={t.id} onClick={() => setTab(t.id)} aria-current={tab === t.id ? "page" : undefined}
+                className={`whitespace-nowrap border-b-[3px] pb-3.5 pt-1 text-[15px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-400 ${
+                  tab === t.id ? "border-emerald-400 text-white" : "border-transparent text-slate-300 hover:text-white"
+                }`}>
+                {t.label}{!!t.count && <span className="ml-2 tabular-nums text-slate-400">{t.count}</span>}
               </button>
-              <button onClick={() => setTab("vault")} className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${tab === "vault" ? "bg-[#0A192F] text-white" : "text-slate-600"}`}>
-                <Lock className="w-3.5 h-3.5 text-emerald-500" /> 2. Preuves &amp; Coffre-Fort
-              </button>
-              <button onClick={() => setTab("history")} className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${tab === "history" ? "bg-[#0A192F] text-white" : "text-slate-600"}`}>
-                <History className="w-3.5 h-3.5" /> 3. Rapports Validés RSSI ({deliveredEngagements.length})
-              </button>
-            </nav>
-            <button onClick={onLogout} className="hidden lg:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-red-50 hover:text-red-600">
-              <LogOut className="w-3.5 h-3.5" /> Quitter
-            </button>
-          </div>
+            ))}
+          </nav>
         </div>
-      </header>
+      </div>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 space-y-6">
-        {loadError && (
-          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex items-center justify-between gap-3">
-            <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" />{loadError}</span>
-            <button onClick={() => setLoadError(null)} className="font-bold">Fermer</button>
-          </div>
-        )}
+      <main className="mx-auto w-full max-w-[1120px] flex-1 space-y-6 px-4 py-8 sm:px-8">
+        {error && <Notice tone="bad" onClose={() => setError(null)}>{error}</Notice>}
+        {success && <Notice tone="good" onClose={() => setSuccess(null)}>{success}</Notice>}
 
-        {/* ÉTAPE 1 : OFFRES & SIGNATURE NDA */}
-        {tab === "offers" && (
-          <div className="space-y-5">
-            <div>
-              <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">Offres de Mission &amp; Signature Électronique du NDA</h1>
-              <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                Acceptez l&apos;offre et signez l&apos;Accord de Confidentialité (NDA) pour ouvrir votre silo sécurisé S3.
-              </p>
-            </div>
-
-            {engagements.length === 0 ? (
-              <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-                Aucune offre pour l&apos;instant. Votre auditeur CyberTrust inc vous enverra une offre de mission dès l&apos;ouverture de votre dossier.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {engagements.map((eng) => (
-                  <div key={eng.id} className="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-slate-400">{eng.tenant_code}</span>
-                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700">{eng.company_name}</span>
-                          <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                            eng.stage === "OFFRE_ENVOYEE" ? "bg-amber-50 text-amber-800 border border-amber-200" : "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                          }`}>
-                            {eng.stage === "OFFRE_ENVOYEE" ? "En attente acceptation & NDA" : eng.stage === "LIVRE_AU_CLIENT" ? "Audit terminé — Rapport disponible" : "Offre acceptée • NDA signé (Silo S3 actif)"}
-                          </span>
-                        </div>
-                        <h2 className="text-lg font-extrabold text-slate-900 mt-2">{eng.offer_title}</h2>
-                        <p className="text-xs text-slate-500 mt-1">
-                          Périmètre : <strong>{eng.domain}</strong> • Référentiels : {eng.frameworks.join(", ")}
-                        </p>
-                      </div>
-                      <p className="text-sm font-extrabold text-slate-900">{eng.offer_price}</p>
-                    </div>
-
-                    {eng.nda_signed_at && (
-                      <div className="p-3.5 rounded-xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-950 space-y-1">
-                        <p className="font-bold flex items-center gap-1.5">
-                          <FileSignature className="w-4 h-4 text-emerald-600" />
-                          NDA Signé électroniquement par {eng.nda_signed_by} ({eng.nda_signed_role}) le {eng.nda_signed_at}
-                        </p>
-                        <p className="font-mono text-[11px] text-emerald-800 break-all">SHA-256 : {eng.nda_sha256}</p>
-                      </div>
-                    )}
-
-                    {eng.stage === "OFFRE_ENVOYEE" ? (
-                      <div className="pt-3 border-t border-slate-100">
-                        <button onClick={() => { setSigningEngagement(eng); setSigningError(null); }} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold shadow-xs">
-                          <FileSignature className="w-4 h-4" /> Accepter l&apos;offre &amp; Signer le NDA
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-2.5">
-                        <button onClick={() => setTab("vault")} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0A192F] text-white text-xs font-bold">
-                          <Lock className="w-3.5 h-3.5 text-emerald-400" /> Déposer nos preuves dans le Coffre-Fort
-                        </button>
-                        {eng.stage === "LIVRE_AU_CLIENT" && (
-                          <button onClick={() => setTab("history")} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-bold">
-                            <Award className="w-3.5 h-3.5" /> Consulter le Rapport Validé par le RSSI
-                          </button>
-                        )}
-                      </div>
-                    )}
+        {tab === "dossier" && (eng ? (
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="space-y-6">
+              <section className="panel">
+                <PanelHeader title="Votre offre" />
+                <dl className="divide-y divide-slate-100">
+                  <Fact label="Mission">{eng.offer_title}</Fact>
+                  <Fact label="Prix ou modalités">{eng.offer_price}</Fact>
+                  <Fact label="Domaine audité">{eng.domain}</Fact>
+                  <Fact label="Référentiels">{eng.frameworks.join(", ")}</Fact>
+                  <Fact label="Référence">{eng.tenant_code}</Fact>
+                </dl>
+              </section>
+              <section className="panel">
+                <PanelHeader title="Accord de confidentialité"
+                  aside={eng.nda_signed_at ? <Tag tone="good">Signé</Tag> : <Tag tone="wait">À signer</Tag>} />
+                {eng.nda_signed_at ? (
+                  <>
+                    <dl className="divide-y divide-slate-100">
+                      <Fact label="Signataire">{eng.nda_signed_by}, {eng.nda_signed_role}</Fact>
+                      <Fact label="Date">{formatDate(eng.nda_signed_at)}</Fact>
+                      <Fact label="Empreinte SHA-256"><code className="break-all font-normal">{eng.nda_sha256}</code></Fact>
+                    </dl>
+                    {ndaDoc && <div className="border-t border-slate-100 px-5 py-4"><button onClick={() => openDecrypt(ndaDoc)} className="btn btn-secondary"><Download className="h-4 w-4" aria-hidden />Télécharger ma copie</button></div>}
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-4 p-5">
+                    <p className="muted max-w-md text-sm">La signature prend quelques minutes. Il vous faut le nom du signataire et une phrase secrète de votre choix.</p>
+                    <button onClick={() => setSigning(true)} className="btn btn-primary">Lire et signer</button>
                   </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ÉTAPE 2 : COFFRE-FORT & PREUVES */}
-        {tab === "vault" && (
-          <div className="space-y-5">
-            <input ref={fileRef} type="file" onChange={handleFileChosen} className="hidden" />
-            <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div>
-                  <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">Coffre-Fort Client Zero-Knowledge (Silo S3 Isolé)</h1>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-1">Chiffrement AES-256-GCM dans votre navigateur avec une phrase secrète saisie par vous.</p>
-                </div>
-                <button onClick={() => fileRef.current?.click()} className="inline-flex items-center justify-center gap-2 bg-[#10B981] hover:bg-emerald-600 text-white px-4 py-2.5 rounded-lg text-xs font-bold shrink-0">
-                  <Upload className="w-4 h-4" /> Chiffrer & Déposer un Document
-                </button>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <label className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                  <Tag className="w-3.5 h-3.5 text-blue-600" /> Exigences couvertes par cette preuve (« Répondre une fois ») :
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {GRC_REQUIREMENTS.map((req) => {
-                    const active = selectedReqCodes.includes(req.code);
-                    return (
-                      <button key={req.code} type="button" onClick={() => toggleReqCode(req.code)} className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border ${active ? "bg-[#0A192F] text-white border-[#0A192F]" : "bg-white text-slate-600 border-slate-200"}`}>
-                        {active ? "✓ " : "+ "}{req.code}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600">
-                <span className="px-2.5 py-1 rounded-md bg-slate-50 border border-slate-200">1. Lecture locale</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                <span className="px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800">2. Chiffrement AES-256-GCM</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                <span className="px-2.5 py-1 rounded-md bg-slate-50 border border-slate-200">3. Stockage Silo S3 (.enc)</span>
-                <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                <span className="px-2.5 py-1 rounded-md bg-blue-50 border border-blue-200 text-blue-800">4. Empreinte SHA-256</span>
-              </div>
+                )}
+              </section>
             </div>
-
-            <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
-              {clientFiles.length === 0 ? (
-                <p className="text-xs text-slate-500 text-center py-8">Aucun document déposé pour l&apos;instant.</p>
-              ) : (
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 text-slate-500 bg-slate-50 uppercase text-[11px]">
-                    <tr>
-                      <th className="py-3.5 px-4">Fichier Chiffré</th>
-                      <th className="py-3.5 px-4">Empreinte SHA-256</th>
-                      <th className="py-3.5 px-4">Revue Auditeur</th>
-                      <th className="py-3.5 px-4">Couverture GRC</th>
-                      <th className="py-3.5 px-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {clientFiles.map((f) => (
-                      <tr key={f.id}>
-                        <td className="py-3.5 px-4 flex items-center gap-3">
-                          <FileTypeIcon filename={f.name} />
-                          <div>
-                            <p className="font-bold text-slate-900">{f.name}</p>
-                            <p className="text-[11px] text-slate-400">{(f.size_bytes / 1024).toFixed(0)} Ko • {new Date(f.created_at).toLocaleDateString("fr-CA")}</p>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono text-slate-600">
-                          sha256: {f.sha256_hash.slice(0, 10)}...{f.sha256_hash.slice(-6)}
-                          {copiedId === f.id && <span className="ml-2 font-sans text-[10px] font-bold text-emerald-600">Copié !</span>}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${f.validation_status === "Validée" ? "bg-emerald-50 text-emerald-700" : f.validation_status === "Rejetée" ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-800"}`}>
-                            {f.validation_status}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="flex flex-wrap gap-1">
-                            {f.requirement_codes.map((code) => (
-                              <button key={code} onClick={() => { const r = GRC_REQUIREMENTS.find((x) => x.code === code); if (r) setSelectedReqDetail(r); }} className="px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-bold text-[10px]">
-                                {code}
-                              </button>
-                            ))}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">AES-256-GCM</span>
-                            <button onClick={() => handleCopyHash(f)} title="Copier SHA-256" className="p-1.5 rounded border border-slate-200">
-                              {copiedId === f.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                            </button>
-                            <button onClick={() => { setPassphraseError(null); setPassphraseTask({ mode: "decrypt", doc: f }); }} title="Déchiffrer" className="p-1.5 rounded bg-[#0A192F] text-white">
-                              <Download className="w-3.5 h-3.5" />
-                            </button>
-                            <button onClick={() => setMetadataDoc(f)} title="Métadonnées" className="p-1.5 rounded border border-slate-200">
-                              <Info className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+            <aside className="space-y-6">
+              <section className="panel p-5">
+                <h2 className="text-base font-bold">Vos documents</h2>
+                {files.length === 0 ? <p className="muted mt-2 text-sm">Aucun document déposé pour le moment.</p> : (
+                  <dl className="mt-3 space-y-2.5 text-sm">
+                    {(["Validée", "Proposée", "Rejetée"] as ValidationStatus[]).map((s) => (
+                      <div key={s} className="flex items-center justify-between"><dt><Tag tone={statusTone(s)}>{statusLabel[s]}</Tag></dt><dd className="font-bold tabular-nums">{files.filter((f) => f.validation_status === s).length}</dd></div>
                     ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
+                  </dl>
+                )}
+                <button onClick={() => setTab("documents")} className="btn btn-secondary mt-4 w-full">Voir mes documents</button>
+              </section>
+              <section className="px-1 text-sm">
+                <h2 className="font-bold">Vous gardez la clé</h2>
+                <p className="muted mt-1">Vos fichiers sont chiffrés dans ce navigateur avant l&apos;envoi. CyberTrust inc ne reçoit jamais votre phrase secrète et ne peut pas la retrouver.</p>
+              </section>
+            </aside>
           </div>
-        )}
+        ) : !loading && (
+          <section className="panel"><EmptyState title="Aucun dossier ouvert">Si vous attendez une offre, vérifiez avec votre auditeur qu&apos;il a bien utilisé l&apos;adresse {clientEmail}.</EmptyState></section>
+        ))}
 
-        {/* ÉTAPE 3 : RAPPORTS VALIDÉS PAR LE RSSI / COMSI */}
-        {tab === "history" && (
-          <div className="space-y-5">
-            <div>
-              <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900">Rapports d&apos;Audit Validés par le RSSI / COMSI</h1>
-              <p className="text-xs sm:text-sm text-slate-500 mt-1">Livrables finaux approuvés par validation humaine (Human-in-the-Loop) et signés numériquement.</p>
-            </div>
-
-            {deliveredEngagements.length === 0 ? (
-              <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-                Aucun rapport final n&apos;a encore été publié par le RSSI pour votre dossier.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {deliveredEngagements.map((eng) => (
-                  <div key={eng.id} className="bg-white rounded-xl border-2 border-emerald-300 p-6 shadow-sm space-y-4">
-                    <div className="flex flex-wrap justify-between items-start gap-3">
-                      <div>
-                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          ✔ VALIDÉ PAR RSSI / COMSI • {eng.rssi_validated_at}
-                        </span>
-                        <h2 className="text-lg font-extrabold text-slate-900 mt-2">{eng.offer_title}</h2>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          Signé par : <strong>{eng.rssi_signed_by}</strong> • Décision : <strong>{eng.rssi_decision}</strong>
-                        </p>
+        {tab === "documents" && (
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <section className="panel overflow-hidden">
+              <PanelHeader title="Mes documents" description="Chiffrés avant l'envoi, puis validés ou refusés par votre auditeur."
+                aside={files.length > 0 && <button className="btn btn-primary" onClick={() => setUploadCodes([])}><Upload className="h-4 w-4" aria-hidden />Déposer un document</button>} />
+              {files.length === 0 ? (
+                <EmptyState title="Votre coffre-fort est vide" action={<button className="btn btn-primary" onClick={() => setUploadCodes([])}><Upload className="h-4 w-4" aria-hidden />Déposer un document</button>}>
+                  Commencez par une politique de sécurité, une preuve de sauvegarde ou une procédure d&apos;accès.
+                </EmptyState>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {files.map((f) => (
+                    <li key={f.id} className="px-5 py-4">
+                      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+                        <FileTypeIcon filename={f.name} />
+                        <div className="min-w-0 flex-1 basis-48">
+                          <p className="break-words font-bold">{displayName(f)}</p>
+                          <p className="muted text-[13px]">Déposé le {formatDate(f.created_at)}, {Math.max(1, Math.round(f.size_bytes / 1024))} Ko</p>
+                          <div className="mt-2 flex flex-wrap gap-1.5">{f.requirement_codes.map((c) => <Tag key={c}>{c}</Tag>)}</div>
+                        </div>
+                        <Tag tone={statusTone(f.validation_status)}>{statusLabel[f.validation_status]}</Tag>
+                        <button onClick={() => openDecrypt(f)} className="btn btn-secondary btn-sm"><Download className="h-4 w-4" aria-hidden />Déchiffrer</button>
                       </div>
-                      <button onClick={() => handleDownloadDeliveredPdf(eng)} disabled={pdfBusyId === eng.id} className="inline-flex items-center gap-2 bg-[#1D4ED8] hover:bg-blue-700 text-white px-4 py-2.5 rounded-lg text-xs font-bold shadow-xs disabled:opacity-60">
-                        {pdfBusyId === eng.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />} Télécharger le Rapport PDF Signé
-                      </button>
-                    </div>
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
-                      <p className="font-bold text-slate-900">Synthèse Technique de l&apos;Auditeur :</p>
-                      <p className="text-slate-600">{eng.auditor_summary}</p>
-                      <p className="font-bold text-emerald-800 pt-2">Avis Officiel du RSSI / COMSI :</p>
-                      <p className="text-slate-700">{eng.rssi_opinion}</p>
-                      <p className="font-mono text-[11px] text-slate-500 pt-2 border-t border-slate-200 break-all">
-                        Signature SHA-256 du livrable : {eng.report_signature_sha256}
-                      </p>
-                    </div>
+                      {f.validation_status === "Rejetée" && (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md bg-red-50 px-4 py-3 text-sm text-red-900">
+                          <span className="min-w-0 flex-1 basis-52">{f.reviewer_note || "L'auditeur a refusé ce document."}</span>
+                          <button onClick={() => setUploadCodes(f.requirement_codes)} className="font-semibold underline underline-offset-2">Déposer une autre version</button>
+                        </div>
+                      )}
+                      <details className="mt-3 text-[13px]">
+                        <summary className="muted w-fit cursor-pointer hover:text-slate-900">Empreinte et origine</summary>
+                        <p className="muted mt-2">SHA-256 <code className="break-all">{f.sha256_hash}</code></p>
+                        <p className="muted mt-1">Déposé par {f.uploaded_by_email}</p>
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="panel">
+              <PanelHeader title="Ce qu'il reste à prouver" description="Les codes ANC sont provisoires, dans l'attente de la source officielle." />
+              <div className="space-y-6 p-5">
+                {FRAMEWORKS.map((fw) => (
+                  <div key={fw}>
+                    <h3 className="text-sm font-bold">{fw}</h3>
+                    <ul className="mt-2.5 space-y-3">
+                      {GRC_REQUIREMENTS.filter((r) => r.framework === fw).map((r) => {
+                        const [label, tone] = coverage(r.code);
+                        return (
+                          <li key={r.code} className="flex items-start justify-between gap-3 text-sm" title={r.description}>
+                            <span className="min-w-0"><span className="block leading-snug">{r.title}</span><span className="muted text-[13px]">{r.code}</span></span>
+                            {tone === "neutral" ? (
+                              <button onClick={() => setUploadCodes([r.code])} aria-label={`Déposer une preuve pour ${r.code}`} className="btn btn-secondary btn-sm shrink-0 !px-2.5"><Plus className="h-4 w-4" aria-hidden />Déposer</button>
+                            ) : <Tag tone={tone}>{label}</Tag>}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
                 ))}
               </div>
-            )}
+            </section>
           </div>
         )}
+
+        {tab === "reports" && (delivered.length === 0 ? (
+          <section className="panel"><EmptyState title="Pas encore de rapport">Votre rapport d&apos;audit apparaîtra ici dès que le RSSI aura rendu son avis.</EmptyState></section>
+        ) : delivered.map((e) => (
+          <article key={e.id} className="panel">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 p-5 sm:p-7">
+              <div className="min-w-0">
+                <h2 className="text-xl font-bold tracking-tight">{e.offer_title}</h2>
+                <p className="muted mt-1 text-sm">Avis rendu le {formatDate(e.rssi_validated_at)} par {e.rssi_signed_by}</p>
+                <p className="mt-3"><Tag tone={e.rssi_decision === "RESERVES" ? "wait" : "good"}>{e.rssi_decision === "RESERVES" ? "Approuvé avec réserves" : "Approuvé"}</Tag></p>
+              </div>
+              {reportButton(e, "btn btn-primary py-2.5")}
+            </div>
+            <div className="grid gap-8 p-5 text-[15px] sm:p-7 md:grid-cols-2">
+              <section><h3 className="font-bold">Avis du RSSI</h3><p className="mt-2 max-w-prose whitespace-pre-line">{e.rssi_opinion}</p></section>
+              <section><h3 className="font-bold">Synthèse de l&apos;auditeur</h3><p className="mt-2 max-w-prose whitespace-pre-line">{e.auditor_summary}</p></section>
+            </div>
+            <p className="muted border-t border-slate-100 px-5 py-4 text-[13px] sm:px-7">Empreinte de la décision, SHA-256 <code className="break-all">{e.report_signature_sha256}</code></p>
+          </article>
+        )))}
       </main>
 
-      {/* Modale de Signature Électronique du NDA (passphrase du coffre incluse) */}
-      {signingEngagement && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
-          <form onSubmit={handleConfirmNdaAndAccept} className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-blue-50 text-blue-700">Accord de Confidentialité (NDA)</span>
-                <h3 className="text-base font-extrabold text-slate-900 mt-1">Signature électronique — {signingEngagement.company_name}</h3>
-              </div>
-              <button type="button" onClick={() => setSigningEngagement(null)} className="p-1 text-slate-400">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1.5 leading-relaxed">
-              <p>
-                En signant ce NDA, <strong>{signingEngagement.company_name}</strong> accepte l&apos;offre <strong>« {signingEngagement.offer_title} »</strong> et autorise l&apos;ouverture d&apos;un silo chiffré dédié dans l&apos;infrastructure souveraine <strong>CyberTrust inc</strong>.
-              </p>
-              <p className="text-[11px] text-slate-500">La lettre signée sera horodatée, hachée en SHA-256 et chiffrée AES-256-GCM avec la phrase secrète ci-dessous avant archivage dans le silo S3/MinIO.</p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div>
-                <label className="block font-bold mb-1">Nom &amp; Prénom du Signataire</label>
-                <input required value={signerName} onChange={(e) => setSignerName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-              </div>
-              <div>
-                <label className="block font-bold mb-1">Fonction / Titre</label>
-                <input required value={signerRole} onChange={(e) => setSignerRole(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-              </div>
-            </div>
-
-            <div>
-              <label className="block font-bold mb-1 text-xs">Phrase secrète du coffre (jamais envoyée, min. 8 caractères)</label>
-              <input required type="password" minLength={8} value={ndaPassphrase} onChange={(e) => setNdaPassphrase(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-              <p className="text-[11px] text-amber-700 mt-1">Notez-la : elle sera nécessaire pour déchiffrer vos futures preuves de ce dossier.</p>
-            </div>
-
-            <label className="flex items-start gap-2 text-xs cursor-pointer">
-              <input type="checkbox" checked={ndaAgreed} onChange={(e) => setNdaAgreed(e.target.checked)} className="mt-0.5 accent-emerald-600" />
-              <span>
-                Je confirme avoir l&apos;autorité pour engager <strong>{signingEngagement.company_name}</strong> et j&apos;accepte les clauses de confidentialité et d&apos;audit de <strong>CyberTrust inc</strong>.
-              </span>
-            </label>
-
-            {signingError && <p className="text-xs text-red-600 font-semibold">{signingError}</p>}
-
-            <div className="pt-2 flex justify-end gap-2">
-              <button type="button" onClick={() => setSigningEngagement(null)} className="px-4 py-2 text-xs font-semibold text-slate-500">Annuler</button>
-              <button type="submit" disabled={signingBusy || !ndaAgreed || ndaPassphrase.length < 8} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white text-xs font-bold disabled:opacity-60">
-                <FileSignature className="w-4 h-4" />
-                {signingBusy ? "Archivage S3 & Signature..." : "Signer le NDA & Démarrer l'Audit"}
-              </button>
-            </div>
-          </form>
-        </div>
+      {signing && eng && (
+        <SignNdaDrawer engagement={eng} clientEmail={clientEmail} authFetch={authFetch} onClose={() => setSigning(false)}
+          onSigned={async () => { await refresh(); setSigning(false); setSuccess("Accord signé. L'audit peut commencer : déposez vos premiers documents."); }} />
       )}
-
-      {selectedReqDetail && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-3">
-            <h3 className="text-base font-extrabold">{selectedReqDetail.code} — {selectedReqDetail.title}</h3>
-            <p className="text-xs text-slate-600">{selectedReqDetail.description}</p>
-            <div className="flex justify-end">
-              <button onClick={() => setSelectedReqDetail(null)} className="px-4 py-2 rounded-lg bg-[#0A192F] text-white text-xs font-bold">Fermer</button>
-            </div>
-          </div>
-        </div>
+      {uploadCodes && (
+        <UploadDrawer initialCodes={uploadCodes} companyName={eng?.company_name ?? clientEmail} authFetch={authFetch} onClose={() => setUploadCodes(null)}
+          onUploaded={async (name) => { await refresh(); setUploadCodes(null); setTab("documents"); setSuccess(`${name} est chiffré et déposé. Votre auditeur le voit dans votre dossier.`); }} />
       )}
-
-      {metadataDoc && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-3 text-xs">
-            <h3 className="text-base font-extrabold">{metadataDoc.name}</h3>
-            <p><strong>Déposé par :</strong> {metadataDoc.uploaded_by_email} ({new Date(metadataDoc.created_at).toLocaleString("fr-CA")})</p>
-            <p className="font-mono break-all bg-slate-50 p-2 rounded border">{metadataDoc.sha256_hash}</p>
-            <div className="flex justify-end">
-              <button onClick={() => setMetadataDoc(null)} className="px-4 py-2 rounded-lg bg-[#0A192F] text-white font-bold">Fermer</button>
-            </div>
-          </div>
-        </div>
+      {decryptDoc && (
+        <PassphraseModal mode="decrypt" fileLabel={displayName(decryptDoc)} busy={decryptBusy} error={decryptError} onCancel={() => setDecryptDoc(null)} onSubmit={decrypt} />
       )}
-
-      {passphraseTask && (
-        <PassphraseModal
-          mode={passphraseTask.mode}
-          fileLabel={passphraseTask.mode === "encrypt" ? passphraseTask.file.name : passphraseTask.doc.name}
-          busy={passphraseBusy}
-          error={passphraseError}
-          onCancel={() => { setPassphraseTask(null); setPassphraseError(null); }}
-          onSubmit={handlePassphraseSubmit}
-        />
-      )}
-
-      <footer className="bg-white border-t border-slate-200 px-4 sm:px-8 py-4 mt-10">
-        <div className="max-w-6xl mx-auto text-xs text-slate-500 text-center sm:text-left">
-          <strong className="text-slate-700">CyberTrust inc</strong> • Espace Souverain Isolé • Confidentialité &amp; Support
-        </div>
-      </footer>
     </div>
   );
 }
