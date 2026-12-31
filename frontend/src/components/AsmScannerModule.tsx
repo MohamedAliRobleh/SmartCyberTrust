@@ -6,8 +6,6 @@ import {
   PlusCircle, X, Lock, Globe, Mail, ArrowRight,
 } from "lucide-react";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
 export interface AsmFinding {
   id: string;
   control: string;
@@ -32,51 +30,27 @@ const PRIVATE_IP_PATTERN = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9
 
 export function AsmScannerModule({
   selectedTenant,
-  onTenantChange,
+  selectedOrgId,
+  authFetch,
   onRiskConverted,
 }: {
   selectedTenant: string;
-  onTenantChange: (tenant: string) => void;
+  selectedOrgId: string | null;
+  authFetch: (path: string, init?: RequestInit) => Promise<Response>;
   onRiskConverted: (risk: ConvertedGrcRisk) => void;
 }) {
-  const [domainInput, setDomainInput] = useState("anc.dj");
+  const [domainInput, setDomainInput] = useState("");
   const [validationError, setValidationError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [activeStep, setActiveStep] = useState<number>(0);
 
-  const [scanMode, setScanMode] = useState<"LIVE" | "SIMULATION LOCALE">("SIMULATION LOCALE");
-  const [asmScore, setAsmScore] = useState<number>(88);
-  const [summary, setSummary] = useState({
-    tls: "TLSv1.3 (142j)",
-    http: "HSTS OK • CSP Manquante",
-    dns: "SPF OK • DMARC p=reject",
-  });
-  const [findings, setFindings] = useState<AsmFinding[]>([
-    {
-      id: "ASM-TLS-01",
-      control: "Chiffrement TLSv1.3 (142j restants)",
-      severity: "OK",
-      raw_proof: "Protocol=TLSv1.3 | Cipher=TLS_AES_256_GCM_SHA384 | CN=anc.dj | DaysRemaining=142",
-      recommendation: "Maintenir TLS 1.3 et la rotation automatique des certificats.",
-      mapped_control: "ISO A.8.24 / NIST PR.DS",
-    },
-    {
-      id: "ASM-DNS-01",
-      control: "Sécurité Email SPF & DMARC (p=reject)",
-      severity: "OK",
-      raw_proof: "SPF: v=spf1 include:_spf.anc.dj -all\nDMARC: v=DMARC1; p=reject; rua=mailto:dmarc@anc.dj",
-      recommendation: "Configuration anti-spoofing conforme aux bonnes pratiques.",
-      mapped_control: "ISO A.5.15 / ANC-01",
-    },
-    {
-      id: "ASM-HTTP-02",
-      control: "En-tête Content-Security-Policy (CSP)",
-      severity: "Moyen",
-      raw_proof: "HTTP/2 200\nstrict-transport-security: max-age=31536000; includeSubDomains\n# content-security-policy: ABSENT",
-      recommendation: "Définir une politique CSP restrictive (default-src 'self') pour bloquer les injections XSS.",
-      mapped_control: "ISO A.8.24 / NIST PR.DS / ANC-07",
-    },
-  ]);
+  // Aucune valeur par defaut affichee avant un vrai scan : tant qu'aucun scan n'a
+  // reussi, scanMode reste null et l'ecran de resultats ne s'affiche pas (voir plus bas),
+  // pour ne jamais montrer de donnees d'exemple comme si elles etaient reelles.
+  const [scanMode, setScanMode] = useState<"LIVE" | null>(null);
+  const [asmScore, setAsmScore] = useState<number>(0);
+  const [summary, setSummary] = useState({ tls: "", http: "", dns: "" });
+  const [findings, setFindings] = useState<AsmFinding[]>([]);
 
   const [rawProofModal, setRawProofModal] = useState<AsmFinding | null>(null);
   const [convertedIds, setConvertedIds] = useState<string[]>([]);
@@ -85,13 +59,13 @@ export function AsmScannerModule({
     const clean = raw.trim().toLowerCase();
     if (!clean) return "Veuillez saisir un nom de domaine cible.";
     if (clean.includes("://") || clean.includes("/") || clean.includes(":")) {
-      return "Format interdit : entrez uniquement le domaine nu sans http:// ni port (ex: anc.dj).";
+      return "Format interdit : entrez uniquement le domaine nu sans http:// ni port (ex: example.com).";
     }
     if (PRIVATE_IP_PATTERN.test(clean) || clean.endsWith(".local") || clean.endsWith(".internal")) {
-      return "Blocage sécurité Anti-SSRF : les adresses IP privées ou locales sont interdites.";
+      return "Blocage sécurité Anti-SSRF (navigateur) : les adresses IP privées ou locales sont interdites. Le serveur revérifie aussi la résolution DNS réelle.";
     }
     if (!DOMAIN_PATTERN.test(clean)) {
-      return "Nom de domaine invalide (ex: banque-nationale.dj).";
+      return "Nom de domaine invalide (ex: example.com).";
     }
     return null;
   };
@@ -106,19 +80,16 @@ export function AsmScannerModule({
     setActiveStep(1);
 
     try {
-      await new Promise((r) => setTimeout(r, 350));
+      // Les 4 etapes affichees correspondent aux 4 phases reellement executees cote
+      // serveur (resolution DNS, TLS, en-tetes HTTP, score) ; l'etape avance au resultat
+      // reel de la requete, il n'y a plus de delai artificiel invente.
       setActiveStep(2);
-      await new Promise((r) => setTimeout(r, 350));
-      setActiveStep(3);
-
-      const res = await fetch(`${API_URL}/api/asm/scan`, {
+      const res = await authFetch("/api/v1/asm/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ domain: cleanDomain, tenant_id: selectedTenant }),
+        body: JSON.stringify({ domain: cleanDomain, org_id: selectedOrgId }),
       });
-
       setActiveStep(4);
-      await new Promise((r) => setTimeout(r, 300));
 
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
@@ -127,10 +98,11 @@ export function AsmScannerModule({
 
       const data = await res.json();
       setAsmScore(data.asm_score);
-      setScanMode(data.scan_mode || "SIMULATION LOCALE");
+      setScanMode(data.scan_mode === "LIVE" ? "LIVE" : null);
       if (data.summary) setSummary(data.summary);
       if (Array.isArray(data.findings)) setFindings(data.findings);
     } catch (e: any) {
+      setScanMode(null);
       setValidationError(e.message || "Impossible de joindre l'API ASM.");
     } finally {
       setScanning(false);
@@ -177,32 +149,23 @@ export function AsmScannerModule({
               <h1 className="text-xl sm:text-[22px] font-extrabold tracking-tight">
                 Scanner ASM (Attack Surface Management)
               </h1>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${
-                  scanMode === "LIVE"
-                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                    : "bg-amber-50 text-amber-800 border-amber-200"
-                }`}
-              >
-                {scanMode}
-              </span>
+              {scanMode === "LIVE" ? (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border bg-emerald-50 text-emerald-700 border-emerald-200">
+                  LIVE
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border bg-slate-100 text-slate-500 border-slate-200">
+                  Aucun scan effectué
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-500 mt-1">
               Collecte non-intrusive externe (Map → Prove) et conversion directe des écarts en risques GRC.
+              Dossier actif : <strong>{selectedTenant || "aucun — créez ou sélectionnez un dossier"}</strong>
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={selectedTenant}
-              onChange={(e) => onTenantChange(e.target.value)}
-              className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2 text-xs font-bold"
-            >
-              <option>Banque Nationale — Tenant #01</option>
-              <option>Opérateur Télécom — Tenant #02</option>
-              <option>Institution Publique / ANC — Tenant #03</option>
-            </select>
-
             <input
               type="text"
               value={domainInput}
@@ -210,8 +173,8 @@ export function AsmScannerModule({
                 setDomainInput(e.target.value);
                 if (validationError) setValidationError(null);
               }}
-              placeholder="ex: anc.dj"
-              className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3.5 py-2 text-xs font-bold w-44 focus:outline-none focus:border-emerald-500"
+              placeholder="domaine autorisé (ex: example.com)"
+              className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3.5 py-2 text-xs font-bold w-56 focus:outline-none focus:border-emerald-500"
             />
 
             <button
@@ -258,7 +221,8 @@ export function AsmScannerModule({
         </div>
       </div>
 
-      {/* Score ASM (0-100) + 3 Cartes Synthétiques */}
+      {/* Score ASM (0-100) + 3 Cartes Synthétiques : uniquement apres un vrai scan reussi */}
+      {scanMode === "LIVE" && findings.length > 0 && (
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
         <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm flex items-center justify-between">
           <div>
@@ -300,8 +264,17 @@ export function AsmScannerModule({
           <p className="text-[11px] text-slate-400 mt-1">Protection anti-phishing / spoofing</p>
         </div>
       </section>
+      )}
+
+      {findings.length === 0 && (
+        <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">
+          Aucun scan n&apos;a encore ete execute. Saisissez un domaine dont vous avez confirme la propriete
+          ou l&apos;autorisation et lancez l&apos;audit ASM.
+        </div>
+      )}
 
       {/* Tableau détaillé des constats (Map -> Prove -> Convert to GRC Risk) */}
+      {findings.length > 0 && (
       <section className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm overflow-x-auto">
         <h2 className="text-sm font-extrabold mb-3">
           Constats Techniques &amp; Liaison GRC (« Map → Prove »)
@@ -367,6 +340,7 @@ export function AsmScannerModule({
           </tbody>
         </table>
       </section>
+      )}
 
       {/* Modale Preuve Technique Brute */}
       {rawProofModal && (

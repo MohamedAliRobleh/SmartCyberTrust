@@ -1,17 +1,19 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { AuthPortalScreen } from "@/components/AuthPortals";
 import { ClientPortalView } from "@/components/ClientPortalView";
 import { OidcErrorBanner } from "@/components/OidcErrorBanner";
-import { exchangeOidcCode } from "@/lib/oidcAuth";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+import { exchangeOidcCode, logoutKeycloakSSO } from "@/lib/oidcAuth";
+import { createAuthFetch } from "@/lib/apiClient";
 
 export default function ClientPublicEntry() {
   const [authenticated, setAuthenticated] = useState(false);
-  const [clientEmail, setClientEmail] = useState("direction@entreprise-client.dj");
+  const [clientEmail, setClientEmail] = useState("");
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [idToken, setIdToken] = useState<string | undefined>(undefined);
   const [authError, setAuthError] = useState<string | null>(null);
+  const authFetch = useMemo(() => createAuthFetch(accessToken), [accessToken]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -28,6 +30,8 @@ export default function ClientPublicEntry() {
       exchangeOidcCode(code, state)
         .then((session) => {
           setClientEmail(session.email);
+          setAccessToken(session.accessToken);
+          setIdToken(session.idToken);
           setAuthenticated(true);
           url.searchParams.delete("code");
           url.searchParams.delete("state");
@@ -43,44 +47,11 @@ export default function ClientPublicEntry() {
     }
   }, []);
 
-  const downloadPdfReport = async () => {
-    const res = await fetch(`${API_URL}/api/v1/grc/report/pdf`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        organization_name: "Entreprise Cliente — CyberTrust inc",
-        sector: "Entreprise",
-        mfa_enabled: true,
-        encryption_at_rest: true,
-        incident_response_plan: true,
-        regular_backups: true,
-        staff_phishing_training: true,
-        access_review_quarterly: true,
-      }),
-    });
-    const blob = await res.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "Rapport_Certifie_CyberTrust_inc.pdf";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
-  };
-
   if (!authenticated) {
     return (
       <div className="min-h-screen flex flex-col">
         <OidcErrorBanner externalError={authError} onClear={() => setAuthError(null)} />
-        <AuthPortalScreen
-          portalType="client"
-          hideBackLink
-          onAuthenticated={(email) => {
-            setClientEmail(email);
-            setAuthenticated(true);
-          }}
-        />
+        <AuthPortalScreen portalType="client" hideBackLink />
       </div>
     );
   }
@@ -88,8 +59,8 @@ export default function ClientPublicEntry() {
   return (
     <ClientPortalView
       clientEmail={clientEmail}
-      onLogout={() => setAuthenticated(false)}
-      onDownloadPdf={downloadPdfReport}
+      authFetch={authFetch}
+      onLogout={() => logoutKeycloakSSO("portal", idToken)}
     />
   );
 }

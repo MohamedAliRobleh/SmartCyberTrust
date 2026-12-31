@@ -1,31 +1,21 @@
 "use client";
 
-import React, { useState } from "react";
-import { ShieldCheck, Lock, KeyRound, Building2, CheckSquare, ArrowLeft } from "lucide-react";
+import React from "react";
+import { ShieldCheck, KeyRound, ArrowLeft } from "lucide-react";
 import { CyberTrustLogo } from "./CyberTrustLogo";
 import { loginWithKeycloakSSO } from "@/lib/oidcAuth";
 
 interface AuthPortalProps {
   portalType: "grc" | "client";
-  onAuthenticated: (email: string) => void;
   onBack?: () => void;
   hideBackLink?: boolean;
 }
 
-export function AuthPortalScreen({ portalType, onAuthenticated, onBack, hideBackLink }: AuthPortalProps) {
+/** Écran de connexion : seul le vrai SSO Keycloak (PKCE) accorde une session (constat #6 —
+ * le formulaire mot de passe précédent acceptait n'importe quelle valeur et appelait
+ * directement onAuthenticated sans aucune vérification). */
+export function AuthPortalScreen({ portalType, onBack, hideBackLink }: AuthPortalProps) {
   const isGrc = portalType === "grc";
-  const [email, setEmail] = useState(isGrc ? "auditeur@cybertrust.inc" : "direction@entreprise-client.dj");
-  const [password, setPassword] = useState("CyberTrust2026!");
-  const [ndaAccepted, setNdaAccepted] = useState(true);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ndaAccepted) {
-      alert("Vous devez accepter la clause de confidentialité et de sécurité avant d'accéder au portail.");
-      return;
-    }
-    onAuthenticated(email);
-  };
 
   return (
     <div
@@ -48,9 +38,7 @@ export function AuthPortalScreen({ portalType, onAuthenticated, onBack, hideBack
 
       <div
         className={`w-full max-w-4xl rounded-2xl overflow-hidden shadow-2xl border grid grid-cols-1 lg:grid-cols-2 ${
-          isGrc
-            ? "bg-[#0A192F] border-slate-800"
-            : "bg-white border-slate-200"
+          isGrc ? "bg-[#0A192F] border-slate-800" : "bg-white border-slate-200"
         }`}
       >
         {/* Colonne gauche : Identité & Clause de Confidentialité */}
@@ -93,7 +81,6 @@ export function AuthPortalScreen({ portalType, onAuthenticated, onBack, hideBack
             </div>
           </div>
 
-          {/* Message de Confidentialité Obligatoire */}
           <div className="mt-8 p-4 rounded-xl bg-slate-900/80 border border-slate-700/80 space-y-2 text-xs">
             <p className="font-bold text-emerald-400 flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4" />
@@ -107,7 +94,7 @@ export function AuthPortalScreen({ portalType, onAuthenticated, onBack, hideBack
           </div>
         </div>
 
-        {/* Colonne droite : Formulaire de Connexion */}
+        {/* Colonne droite : Connexion — uniquement SSO Keycloak réel */}
         <div className="p-8 flex flex-col justify-center">
           <div className="mb-6">
             <h3 className="text-lg font-extrabold">
@@ -115,79 +102,24 @@ export function AuthPortalScreen({ portalType, onAuthenticated, onBack, hideBack
             </h3>
             <p className="text-xs text-slate-500 mt-1">
               {isGrc
-                ? "Identifiez-vous via votre compte auditeur ou Keycloak SSO + MFA"
-                : "Accédez à vos offres, vos rapports d'audit certifiés et votre coffre-fort"}
+                ? "L'accès à la console GRC exige un jeton Keycloak valide (signature, émetteur, audience, rôle)."
+                : "L'accès à vos offres, vos rapports et votre coffre-fort exige un jeton Keycloak valide."}
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold mb-1">
-                {isGrc ? "Identifiant Auditeur / RSSI" : "Email Professionnel Entreprise"}
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className={`w-full rounded-lg px-3.5 py-2.5 text-sm border focus:outline-none focus:border-emerald-500 ${
-                  isGrc
-                    ? "bg-slate-900/90 border-slate-700 text-white"
-                    : "bg-slate-50 border-slate-300 text-slate-900"
-                }`}
-              />
-            </div>
+          <button
+            type="button"
+            onClick={() => loginWithKeycloakSSO(isGrc ? "grc" : "portal")}
+            className="w-full py-3 px-4 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2"
+          >
+            <KeyRound className="w-4 h-4" />
+            Authentification Unique Keycloak SSO + MFA (TOTP)
+          </button>
 
-            <div>
-              <label className="block text-xs font-bold mb-1">Mot de passe</label>
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className={`w-full rounded-lg px-3.5 py-2.5 text-sm border focus:outline-none focus:border-emerald-500 ${
-                  isGrc
-                    ? "bg-slate-900/90 border-slate-700 text-white"
-                    : "bg-slate-50 border-slate-300 text-slate-900"
-                }`}
-              />
-            </div>
-
-            <label className="flex items-start gap-2.5 text-xs cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={ndaAccepted}
-                onChange={(e) => setNdaAccepted(e.target.checked)}
-                className="mt-0.5 w-4 h-4 accent-emerald-600"
-              />
-              <span className={isGrc ? "text-slate-300" : "text-slate-600"}>
-                J&apos;accepte la <strong>Charte de Confidentialité</strong>, le cloisonnement des données et la traçabilité des accès de <strong>CyberTrust inc</strong>.
-              </span>
-            </label>
-
-            <button
-              type="submit"
-              className="w-full py-2.5 px-4 rounded-lg bg-[#10B981] hover:bg-emerald-600 text-white font-bold text-sm shadow-md transition flex items-center justify-center gap-2"
-            >
-              {isGrc ? <Lock className="w-4 h-4" /> : <Building2 className="w-4 h-4" />}
-              {isGrc ? "Accéder à l'Outil GRC" : "Accéder au Portail Client"}
-            </button>
-          </form>
-
-          <div className="mt-5 pt-5 border-t border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => loginWithKeycloakSSO(isGrc ? "grc" : "portal")}
-              className={`w-full py-2 px-4 rounded-lg border text-xs font-bold flex items-center justify-center gap-2 transition ${
-                isGrc
-                  ? "border-slate-700 bg-slate-900 hover:bg-slate-800 text-emerald-400"
-                  : "border-slate-300 bg-white hover:bg-slate-50 text-slate-800"
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5 text-emerald-500" />
-              Authentification Unique Keycloak SSO + MFA (TOTP)
-            </button>
-          </div>
+          <p className="text-[11px] text-slate-500 mt-4 leading-relaxed">
+            Vous serez redirigé vers Keycloak (flux OIDC Authorization Code + PKCE). Aucun mot de passe
+            n&apos;est saisi ni traité sur cette page.
+          </p>
         </div>
       </div>
     </div>

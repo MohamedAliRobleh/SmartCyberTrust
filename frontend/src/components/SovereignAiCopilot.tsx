@@ -2,15 +2,16 @@
 
 import React, { useState } from "react";
 import { Bot, Send, FileText, Download, ShieldCheck, BookOpen } from "lucide-react";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+import { AuthFetch, readApiError } from "@/lib/apiClient";
 
 export function SovereignAiCopilot({
   organizationName,
   tenantId,
+  authFetch,
 }: {
   organizationName: string;
   tenantId: string;
+  authFetch: AuthFetch;
 }) {
   const [question, setQuestion] = useState(
     "Quelles preuves exiger pour valider simultanément ISO A.8.13, NIST PR.DS et ANC-04 ?"
@@ -31,13 +32,15 @@ export function SovereignAiCopilot({
     engine: string;
     tenant_scope?: string;
   } | null>(null);
+  const [ragError, setRagError] = useState<string | null>(null);
 
   const handleAskRag = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!question.trim()) return;
     setLoadingAsk(true);
+    setRagError(null);
     try {
-      const res = await fetch(`${API_URL}/api/v1/ai/rag/ask`, {
+      const res = await authFetch("/api/v1/ai/rag/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -49,6 +52,8 @@ export function SovereignAiCopilot({
       });
       if (res.ok) {
         setRagResponse(await res.json());
+      } else {
+        setRagError(await readApiError(res, "Échec de l'interrogation du copilote."));
       }
     } finally {
       setLoadingAsk(false);
@@ -57,8 +62,9 @@ export function SovereignAiCopilot({
 
   const handleGeneratePolicy = async () => {
     setLoadingPolicy(true);
+    setRagError(null);
     try {
-      const res = await fetch(`${API_URL}/api/v1/ai/rag/generate-policy`, {
+      const res = await authFetch("/api/v1/ai/rag/generate-policy", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -69,6 +75,8 @@ export function SovereignAiCopilot({
       });
       if (res.ok) {
         setGeneratedPolicy(await res.json());
+      } else {
+        setRagError(await readApiError(res, "Échec de la génération du modèle."));
       }
     } finally {
       setLoadingPolicy(false);
@@ -104,6 +112,10 @@ export function SovereignAiCopilot({
           Périmètre isolé : {tenantId}
         </span>
       </div>
+
+      {ragError && (
+        <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">{ragError}</div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Colonne 1 : Assistant RAG Normatif */}
