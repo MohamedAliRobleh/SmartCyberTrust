@@ -9,3 +9,4 @@ httpx==0.28.1
 minio==7.2.12
 python-multipart==0.0.20
 reportlab==4.2.5
+pyjwt[crypto]==2.10.1

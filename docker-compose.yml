@@ -9,7 +9,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - pg_data:/var/lib/postgresql/data
-      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      # Postgres execute TOUS les .sql de ce dossier, par ordre alphabetique, mais UNIQUEMENT
+      # si le volume pg_data est vide (premier demarrage). Pour rejouer apres un changement de schema :
+      # docker compose down -v postgres  (ou supprimer le volume pg_data) puis up -d --build.
+      - ./infra/postgres:/docker-entrypoint-initdb.d:ro
     networks:
       - ct_internal
     healthcheck:
@@ -60,10 +63,29 @@ services:
       KC_HTTP_RELATIVE_PATH: /auth
     ports:
       - "127.0.0.1:8180:8080"
-    volumes:
-      - ./infra/keycloak/init-iam.sh:/opt/keycloak/init-iam.sh:ro
     networks:
       - ct_internal
+
+  # Service one-shot : attend que l'API admin Keycloak reponde puis cree le royaume, les 2 clients SPA,
+  # les roles RBAC et les comptes de demo. Remplace l'ancien montage non execute sur le service keycloak.
+  keycloak-init:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: ct_keycloak_init
+    depends_on:
+      - keycloak
+    entrypoint: ["/bin/sh", "/opt/init-iam.sh"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      DEMO_AUDITOR_PASSWORD: ${DEMO_AUDITOR_PASSWORD}
+      DEMO_RSSI_PASSWORD: ${DEMO_RSSI_PASSWORD}
+      DEMO_CLIENT_PASSWORD: ${DEMO_CLIENT_PASSWORD}
+    volumes:
+      - ./infra/keycloak/init-iam.sh:/opt/init-iam.sh:ro
+    networks:
+      - ct_internal
+    restart: "no"
 
   backend:
     build:
@@ -78,6 +100,12 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_ISSUER: http://localhost:8180/auth/realms/${KEYCLOAK_REALM}
+      KEYCLOAK_JWKS_URL: http://keycloak:8080/auth/realms/${KEYCLOAK_REALM}/protocol/openid-connect/certs
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-qwen3:8b}
+      OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-bge-m3}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -123,6 +151,31 @@ services:
       - ollama_data:/root/.ollama
     networks:
       - ct_internal
+
+  # Service one-shot : attend qu'Ollama reponde puis tire les modeles LLM + embedding.
+  # Idempotent (un modele deja present n'est pas retelecharge). Commande documentee equivalente :
+  #   docker compose exec ollama ollama pull qwen3:8b && docker compose exec ollama ollama pull bge-m3
+  ollama-pull:
+    image: curlimages/curl:8.11.0
+    container_name: ct_ollama_pull
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_LLM_MODEL: ${OLLAMA_LLM_MODEL:-qwen3:8b}
+      OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-bge-m3}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        echo "Attente du demarrage d'Ollama...";
+        until curl -sf http://ollama:11434/api/tags >/dev/null; do sleep 2; done;
+        echo "Telechargement du modele LLM ${OLLAMA_LLM_MODEL}...";
+        curl -s http://ollama:11434/api/pull -d "{\"name\":\"${OLLAMA_LLM_MODEL}\"}";
+        echo "Telechargement du modele d'embedding ${OLLAMA_EMBED_MODEL}...";
+        curl -s http://ollama:11434/api/pull -d "{\"name\":\"${OLLAMA_EMBED_MODEL}\"}";
+        echo "Modeles Ollama prets.";
+    networks:
+      - ct_internal
+    restart: "no"
 
 networks:
   ct_internal:

@@ -27,7 +27,9 @@ BEGIN
         last_hash := repeat('0', 64);
     END IF;
     NEW.prev_hash := last_hash;
-    canonical_payload := concat_ws('|', NEW.prev_hash, NEW.tenant_id, NEW.actor_sub, NEW.action, NEW.resource_id, NEW.outcome, extract(epoch from NEW.created_at)::text);
+    -- Toutes les colonnes significatives de la ligne entrent dans le hash (resource_type et metadata
+    -- etaient omis avant correction lot 1 : une alteration silencieuse de ces colonnes ne cassait pas la chaine).
+    canonical_payload := concat_ws('|', NEW.prev_hash, NEW.tenant_id, NEW.actor_sub, NEW.actor_email, NEW.action, NEW.resource_type, NEW.resource_id, NEW.outcome, NEW.metadata::text, extract(epoch from NEW.created_at)::text);
     NEW.entry_hash := encode(digest(canonical_payload, 'sha256'), 'hex');
     RETURN NEW;
 END;
