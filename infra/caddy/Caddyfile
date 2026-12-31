@@ -14,15 +14,30 @@ https://localhost:8443 {
 
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		# 'unsafe-eval' retire (constat #17 / Etape 4) : un bundle Next.js de production
-		# n'en a pas besoin. 'unsafe-inline' reste necessaire tant que les scripts/styles
-		# injectes par Next ne portent pas de nonce (roadmap : CSP par nonce, voir ETAT_REEL.md).
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-		X-Frame-Options "DENY"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server
+	}
+
+	# 'unsafe-eval' retire (constat #17 / Etape 4) : un bundle Next.js de production
+	# n'en a pas besoin. 'unsafe-inline' reste necessaire tant que les scripts/styles
+	# injectes par Next ne portent pas de nonce (roadmap : CSP par nonce, voir ETAT_REEL.md).
+	@app not path /auth/*
+	header @app {
+		defer
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		X-Frame-Options "DENY"
+	}
+
+	# Les consoles Keycloak (compte, administration) verifient la session dans une iframe de
+	# meme origine : 'none' les bloque sur l'ecran de chargement. Seul l'encadrement par notre
+	# propre origine est autorise, et uniquement ici ; tout autre site reste interdit.
+	@keycloak path /auth/*
+	header @keycloak {
+		defer
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
+		X-Frame-Options "SAMEORIGIN"
 	}
 
 	handle /api/* {

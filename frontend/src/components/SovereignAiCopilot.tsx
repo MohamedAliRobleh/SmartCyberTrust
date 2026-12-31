@@ -1,8 +1,19 @@
 "use client";
 
 import React, { useState } from "react";
-import { Bot, Send, FileText, Download, ShieldCheck, BookOpen } from "lucide-react";
+import { Download, Loader2 } from "lucide-react";
 import { AuthFetch, readApiError } from "@/lib/apiClient";
+import { Notice, PageHeader, PanelHeader, Tag } from "./grc/ui";
+
+function EngineNote({ engine }: { engine: string }) {
+  const isModel = engine.startsWith("Ollama");
+  return (
+    <p className="muted mt-3 flex flex-wrap items-center gap-2 text-[13px]">
+      {!isModel && <Tag tone="wait">Texte type, non rédigé par l&apos;IA</Tag>}
+      {isModel ? engine : "Le modèle n'a pas répondu à temps."}
+    </p>
+  );
+}
 
 export function SovereignAiCopilot({
   organizationName,
@@ -55,6 +66,8 @@ export function SovereignAiCopilot({
       } else {
         setRagError(await readApiError(res, "Échec de l'interrogation du copilote."));
       }
+    } catch {
+      setRagError("Le copilote ne répond pas. Vérifiez que la plateforme est démarrée, puis réessayez.");
     } finally {
       setLoadingAsk(false);
     }
@@ -78,6 +91,8 @@ export function SovereignAiCopilot({
       } else {
         setRagError(await readApiError(res, "Échec de la génération du modèle."));
       }
+    } catch {
+      setRagError("Le copilote ne répond pas. Vérifiez que la plateforme est démarrée, puis réessayez.");
     } finally {
       setLoadingPolicy(false);
     }
@@ -97,127 +112,67 @@ export function SovereignAiCopilot({
   };
 
   return (
-    <section className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
-        <div>
-          <h2 className="text-base font-extrabold flex items-center gap-2">
-            <Bot className="w-5 h-5 text-emerald-600" />
-            Copilote IA Souverain &amp; RAG Normatif (Qwen + PostgreSQL pgvector)
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            100 % auto-hébergé (zéro fuite cloud, zéro accès aux fichiers chiffrés .enc) • Validation finale par le RSSI
-          </p>
-        </div>
-        <span className="px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
-          Périmètre isolé : {tenantId}
-        </span>
-      </div>
+    <>
+      <PageHeader title="Copilote IA" description="Posez vos questions normatives à un modèle hébergé sur place. Il n'a pas accès au coffre-fort, et le RSSI garde la validation finale." />
+      {ragError && <Notice tone="bad" onClose={() => setRagError(null)}>{ragError}</Notice>}
 
-      {ragError && (
-        <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">{ragError}</div>
-      )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Colonne 1 : Assistant RAG Normatif */}
-        <div className="space-y-3">
-          <form onSubmit={handleAskRag} className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-extrabold text-slate-700 dark:text-slate-300">
-                Interroger la base vectorielle (ISO 27001, NIST CSF 2.0, Directive ANC) :
-              </label>
-              <select
-                value={frameworkFilter}
-                onChange={(e) => setFrameworkFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2.5 py-1 text-xs font-bold"
-              >
-                <option value="ALL">Tous référentiels</option>
+      <section className="panel">
+        <PanelHeader title="Poser une question" description={`Contexte : ${organizationName}`} />
+        <form onSubmit={handleAskRag} className="space-y-4 p-5">
+          <div>
+            <label className="field-label" htmlFor="rag-question">Question</label>
+            <textarea id="rag-question" rows={3} value={question} onChange={(e) => setQuestion(e.target.value)} className="field" />
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label className="field-label" htmlFor="rag-framework">Référentiel</label>
+              <select id="rag-framework" value={frameworkFilter} onChange={(e) => setFrameworkFilter(e.target.value)} className="field">
+                <option value="ALL">Tous les référentiels</option>
                 <option value="ISO">ISO 27001</option>
                 <option value="NIST">NIST CSF 2.0</option>
                 <option value="ANC">Directive ANC</option>
               </select>
             </div>
-            <textarea
-              rows={2}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-transparent p-3 text-sm"
-            />
-            <button
-              type="submit"
-              disabled={loadingAsk}
-              className="inline-flex items-center gap-2 bg-[#0A192F] hover:bg-slate-800 text-white px-4 py-2 rounded-xl text-xs font-bold"
-            >
-              <Send className="w-3.5 h-3.5 text-emerald-400" />
-              {loadingAsk ? "Recherche pgvector & synthèse Qwen..." : "Interroger le RAG Souverain"}
+            <button type="submit" disabled={loadingAsk || !question.trim()} className="btn btn-primary">
+              {loadingAsk && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}{loadingAsk ? "Rédaction de la réponse" : "Poser la question"}
             </button>
-          </form>
-
-          {ragResponse && (
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-2.5 text-xs">
-              <div className="flex items-center justify-between text-[11px] text-slate-500">
-                <span className="font-bold text-emerald-700">{ragResponse.engine}</span>
-                <span>Isolation : {ragResponse.tenant_scope}</span>
-              </div>
-              <p className="whitespace-pre-line text-slate-800 dark:text-slate-200 leading-relaxed text-sm">
-                {ragResponse.answer}
-              </p>
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap gap-1.5">
-                {ragResponse.citations.map((c) => (
-                  <span key={c.control_code} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 text-blue-800 font-bold text-[11px]">
-                    <BookOpen className="w-3 h-3" /> {c.control_code}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Colonne 2 : Générateur de Politiques (PSSI, PCA, Plan de Remédiation) */}
-        <div className="space-y-3 bg-slate-50/70 dark:bg-slate-900/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-          <p className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-            <FileText className="w-4 h-4 text-blue-600" />
-            Générer un Modèle de Politique prêt pour Validation RSSI
-          </p>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <select
-              value={policyType}
-              onChange={(e) => setPolicyType(e.target.value as any)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-bold"
-            >
-              <option value="PSSI">Politique de Sécurité (PSSI)</option>
-              <option value="PCA">Plan de Continuité d&apos;Activité (PCA)</option>
-              <option value="REMEDIATION_PLAN">Plan de Remédiation Priorisé</option>
-            </select>
-            <button
-              type="button"
-              onClick={handleGeneratePolicy}
-              disabled={loadingPolicy}
-              className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-xs font-bold"
-            >
-              <ShieldCheck className="w-4 h-4" />
-              {loadingPolicy ? "Génération..." : "Générer le Brouillon"}
-            </button>
+            {loadingAsk && <p className="muted text-[13px]" role="status">Le modèle tourne sur cette machine : comptez jusqu&apos;à une minute.</p>}
           </div>
+        </form>
+        {ragResponse && (
+          <div className="border-t border-slate-200 p-5 dark:border-slate-800">
+            <p className="max-w-prose whitespace-pre-line text-[15px] leading-relaxed">{ragResponse.answer}</p>
+            <div className="mt-5 flex flex-wrap items-center gap-2 text-sm"><span className="muted">Sources</span>{ragResponse.citations.map((c) => <Tag key={c.control_code}>{c.control_code}</Tag>)}</div>
+            <EngineNote engine={ragResponse.engine} />
+          </div>
+        )}
+      </section>
 
-          {generatedPolicy && (
-            <div className="space-y-2.5">
-              <pre className="p-3.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs font-mono whitespace-pre-wrap max-h-64 overflow-y-auto text-slate-800 dark:text-slate-200">
-                {generatedPolicy.document_text}
-              </pre>
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-slate-500">{generatedPolicy.engine}</span>
-                <button
-                  type="button"
-                  onClick={downloadDraftTxt}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D4ED8] text-white text-xs font-bold"
-                >
-                  <Download className="w-3.5 h-3.5" /> Exporter le Modèle
-                </button>
-              </div>
-            </div>
-          )}
+      <section className="panel">
+        <PanelHeader title="Rédiger un brouillon de politique" description="Un point de départ à relire, puis à faire valider par le RSSI." />
+        <div className="flex flex-wrap items-end gap-3 p-5">
+          <div>
+            <label className="field-label" htmlFor="policy-type">Document</label>
+            <select id="policy-type" value={policyType} onChange={(e) => { setPolicyType(e.target.value as any); setGeneratedPolicy(null); }} className="field">
+              <option value="PSSI">Politique de sécurité (PSSI)</option>
+              <option value="PCA">Plan de continuité d&apos;activité (PCA)</option>
+              <option value="REMEDIATION_PLAN">Plan de remédiation</option>
+            </select>
+          </div>
+          <button type="button" onClick={handleGeneratePolicy} disabled={loadingPolicy} className="btn btn-primary">
+            {loadingPolicy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}{loadingPolicy ? "Rédaction en cours" : "Rédiger le brouillon"}
+          </button>
         </div>
-      </div>
-    </section>
+        {generatedPolicy && (
+          <div className="space-y-4 border-t border-slate-200 p-5 dark:border-slate-800">
+            <div className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-md bg-slate-50 p-5 text-sm dark:bg-slate-900">{generatedPolicy.document_text}</div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <EngineNote engine={generatedPolicy.engine} />
+              <button type="button" onClick={downloadDraftTxt} className="btn btn-secondary"><Download className="h-4 w-4" aria-hidden />Télécharger le brouillon</button>
+            </div>
+          </div>
+        )}
+      </section>
+    </>
   );
 }

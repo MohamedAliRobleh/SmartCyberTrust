@@ -18,15 +18,15 @@ Basculer sur le portail client (second navigateur/profil, compte client). Le nou
 
 ## Minute 4 — L'auditeur valide, le RSSI livre, le client reçoit un vrai rapport
 
-Retour console auditeur : la preuve déposée par le client est visible, la valider. Rédiger une synthèse d'audit réelle, soumettre au RSSI. Se connecter en RSSI (ou utiliser une troisième session), valider avec un avis réel. Retour portail client : télécharger le rapport PDF. Message : *« Ce PDF contient la vraie décision RSSI et les vrais scores de maturité de ce dossier — pas un gabarit figé. »*
+Retour console auditeur : la preuve déposée par le client est visible, la valider dans « Preuves & conformité », puis y répondre aux six contrôles et cliquer sur « Enregistrer l'évaluation » (sans cette étape, le rapport du client affiche un score de 0). Dans « Dossiers, offres & RSSI », rédiger une synthèse d'audit réelle et la transmettre au RSSI. Se connecter en RSSI (ou utiliser une troisième session), valider avec un avis réel. Retour portail client : télécharger le rapport PDF. Message : *« Ce PDF contient la vraie décision RSSI et les vrais scores de maturité de ce dossier — pas un gabarit figé. »*
 
 ## Minute 5 — Le copilote IA souverain et l'intégrité du journal d'audit
 
-Dans la console auditeur, poser une question normative réelle au copilote (ex. *« Que couvre le contrôle ISO 27001 A.8.24 ? »*). Montrer que la réponse cite ses sources (corpus vectoriel ou corpus normatif de repli, explicitement étiqueté si c'est le cas). Terminer en appelant `GET /api/v1/audit/verify-chain` (ou le bouton équivalent) : *« Chaque action que vous venez de voir — scan, signature NDA, validation, décision RSSI — a été journalisée dans une chaîne de hachage SHA-256 vérifiable. Si une ligne était modifiée après coup, même par un accès direct à la base, cette vérification le détecterait et indiquerait exactement laquelle. On ne dit pas infalsifiable — on dit falsification détectable, et on vient de le démontrer. »*
+Dans la console auditeur, poser une question normative réelle au copilote (ex. *« Que couvre le contrôle ISO 27001 A.8.24 ? »*). Montrer que la réponse cite ses sources (corpus vectoriel ou corpus normatif de repli, explicitement étiqueté si c'est le cas). Terminer dans « Gouvernance & accès » avec le bouton « Vérifier la chaîne » (il appelle `GET /api/v1/audit/verify-chain`) : *« Chaque action que vous venez de voir — scan, signature NDA, validation, décision RSSI — a été journalisée dans une chaîne de hachage SHA-256 vérifiable. Si une ligne était modifiée après coup, même par un accès direct à la base, cette vérification le détecterait et indiquerait exactement laquelle. On ne dit pas infalsifiable — on dit falsification détectable, et on vient de le démontrer. »*
 
 ## Ce qu'il ne faut pas dire (garde-fous)
 
 - Jamais « rapport certifié » → toujours « rapport d'audit ».
 - Jamais « infalsifiable » → toujours « falsification détectable ».
 - Ne jamais citer de résultat, client, chiffre ou texte ANC non fourni officiellement.
-- Si l'onglet « Cartographie Données (Démo) » est montré, le dire explicitement : *« C'est une démonstration de principe, pas encore connectée aux données réelles — c'est sur notre feuille de route. »*
+- Si l'onglet « Cartographie (démo) » est montré, le dire explicitement : *« C'est une démonstration de principe, pas encore connectée aux données réelles — c'est sur notre feuille de route. »*

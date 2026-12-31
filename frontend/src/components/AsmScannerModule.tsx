@@ -1,10 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import {
-  Radar, ShieldCheck, AlertTriangle, CheckCircle2, Eye,
-  PlusCircle, X, Lock, Globe, Mail, ArrowRight,
-} from "lucide-react";
+import { Loader2, X } from "lucide-react";
+import { EmptyState, Notice, PageHeader, PanelHeader, Tag, Tone } from "./grc/ui";
 
 export interface AsmFinding {
   id: string;
@@ -29,20 +27,21 @@ const DOMAIN_PATTERN = /^(?=.{3,253}$)(?!-)[a-zA-Z0-9-]{1,63}(?<!-)(\.[a-zA-Z0-9
 const PRIVATE_IP_PATTERN = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|169\.254\.)/i;
 
 export function AsmScannerModule({
+  defaultDomain,
   selectedTenant,
   selectedOrgId,
   authFetch,
   onRiskConverted,
 }: {
+  defaultDomain: string;
   selectedTenant: string;
   selectedOrgId: string | null;
   authFetch: (path: string, init?: RequestInit) => Promise<Response>;
   onRiskConverted: (risk: ConvertedGrcRisk) => void;
 }) {
-  const [domainInput, setDomainInput] = useState("");
+  const [domainInput, setDomainInput] = useState(defaultDomain);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [activeStep, setActiveStep] = useState<number>(0);
 
   // Aucune valeur par defaut affichee avant un vrai scan : tant qu'aucun scan n'a
   // reussi, scanMode reste null et l'ecran de resultats ne s'affiche pas (voir plus bas),
@@ -77,19 +76,15 @@ export function AsmScannerModule({
 
     const cleanDomain = domainInput.trim().toLowerCase();
     setScanning(true);
-    setActiveStep(1);
+    setFindings([]);
+    setConvertedIds([]);
 
     try {
-      // Les 4 etapes affichees correspondent aux 4 phases reellement executees cote
-      // serveur (resolution DNS, TLS, en-tetes HTTP, score) ; l'etape avance au resultat
-      // reel de la requete, il n'y a plus de delai artificiel invente.
-      setActiveStep(2);
       const res = await authFetch("/api/v1/asm/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ domain: cleanDomain, org_id: selectedOrgId }),
       });
-      setActiveStep(4);
 
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
@@ -106,7 +101,6 @@ export function AsmScannerModule({
       setValidationError(e.message || "Impossible de joindre l'API ASM.");
     } finally {
       setScanning(false);
-      setActiveStep(0);
     }
   };
 
@@ -125,249 +119,102 @@ export function AsmScannerModule({
     onRiskConverted(risk);
   };
 
-  const severityBadge = (sev: AsmFinding["severity"]) => {
-    if (sev === "Critique") return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-red-50 text-red-700 border border-red-200">Critique</span>;
-    if (sev === "Élevé") return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">Élevé</span>;
-    if (sev === "Moyen") return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-50 text-blue-700 border border-blue-200">Moyen</span>;
-    return <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">OK</span>;
-  };
-
-  const steps = [
-    "1. Résolution DNS (SPF / DMARC)",
-    "2. Analyse TLS / SSL",
-    "3. En-têtes HTTP",
-    "4. Génération du score & preuves",
-  ];
+  const severityTone: Record<AsmFinding["severity"], Tone> = { Critique: "bad", "Élevé": "wait", Moyen: "info", OK: "good" };
+  const hasResult = scanMode === "LIVE" && findings.length > 0;
 
   return (
-    <div className="space-y-5">
-      {/* En-tête & Contrôles de Scan */}
-      <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-xl sm:text-[22px] font-extrabold tracking-tight">
-                Scanner ASM (Attack Surface Management)
-              </h1>
-              {scanMode === "LIVE" ? (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border bg-emerald-50 text-emerald-700 border-emerald-200">
-                  LIVE
-                </span>
-              ) : (
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border bg-slate-100 text-slate-500 border-slate-200">
-                  Aucun scan effectué
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 mt-1">
-              Collecte non-intrusive externe (Map → Prove) et conversion directe des écarts en risques GRC.
-              Dossier actif : <strong>{selectedTenant || "aucun — créez ou sélectionnez un dossier"}</strong>
-            </p>
-          </div>
+    <>
+      <PageHeader
+        title="Scanner ASM"
+        description="Contrôle non intrusif de ce qu'un domaine expose sur Internet : DNS, certificat TLS et en-têtes HTTP."
+      />
 
-          <div className="flex flex-wrap items-center gap-2.5">
+      <section className="panel p-5">
+        <form onSubmit={(e) => { e.preventDefault(); handleRunAudit(); }} className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[220px] flex-1">
+            <label className="field-label" htmlFor="asm-domain">Domaine à analyser</label>
             <input
-              type="text"
-              value={domainInput}
-              onChange={(e) => {
-                setDomainInput(e.target.value);
-                if (validationError) setValidationError(null);
-              }}
-              placeholder="domaine autorisé (ex: example.com)"
-              className="bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg px-3.5 py-2 text-xs font-bold w-56 focus:outline-none focus:border-emerald-500"
+              id="asm-domain" className="field" value={domainInput} placeholder="exemple.com" aria-describedby="asm-help"
+              onChange={(e) => { setDomainInput(e.target.value); setValidationError(null); }}
             />
-
-            <button
-              onClick={handleRunAudit}
-              disabled={scanning}
-              className="inline-flex items-center gap-2 bg-[#10B981] hover:bg-emerald-600 text-white px-4 py-2 rounded-lg text-xs font-bold shadow-sm transition"
-            >
-              <Radar className={`w-4 h-4 ${scanning ? "animate-spin" : ""}`} />
-              {scanning ? "Audit en cours..." : "Lancer l'Audit ASM"}
-            </button>
           </div>
-        </div>
-
-        {validationError && (
-          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-semibold flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{validationError}</span>
-          </div>
-        )}
-
-        {/* Barre de progression par étape */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-          {steps.map((label, idx) => {
-            const stepNum = idx + 1;
-            const isCurrent = activeStep === stepNum;
-            const isDone = activeStep > stepNum;
-            return (
-              <React.Fragment key={label}>
-                <span
-                  className={`px-2.5 py-1 rounded-md border transition ${
-                    isCurrent
-                      ? "bg-emerald-600 text-white border-emerald-600 animate-pulse"
-                      : isDone
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : "bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700"
-                  }`}
-                >
-                  {label}
-                </span>
-                {idx < steps.length - 1 && <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
-              </React.Fragment>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Score ASM (0-100) + 3 Cartes Synthétiques : uniquement apres un vrai scan reussi */}
-      {scanMode === "LIVE" && findings.length > 0 && (
-      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-        <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold text-slate-500">Score Surface Externe (ASM)</p>
-            <p className="text-3xl font-extrabold mt-1.5">
-              {asmScore} <span className="text-sm font-normal text-slate-400">/ 100</span>
-            </p>
-            <span className="inline-block mt-2 px-2.5 py-0.5 rounded text-[11px] font-bold bg-emerald-50 text-emerald-700">
-              {asmScore >= 80 ? "Exposition Maîtrisée" : "Actions Requises"}
-            </span>
-          </div>
-          <ShieldCheck className="w-9 h-9 text-emerald-500 shrink-0" />
-        </div>
-
-        <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>TLS / SSL</span>
-            <Lock className="w-4 h-4 text-emerald-600" />
-          </div>
-          <p className="text-base font-extrabold mt-2">{summary.tls}</p>
-          <p className="text-[11px] text-slate-400 mt-1">Chiffrement de transport</p>
-        </div>
-
-        <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>En-têtes HTTP</span>
-            <Globe className="w-4 h-4 text-blue-600" />
-          </div>
-          <p className="text-base font-extrabold mt-2">{summary.http}</p>
-          <p className="text-[11px] text-slate-400 mt-1">Durcissement applicatif</p>
-        </div>
-
-        <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Sécurité Email (DNS)</span>
-            <Mail className="w-4 h-4 text-purple-600" />
-          </div>
-          <p className="text-base font-extrabold mt-2">{summary.dns}</p>
-          <p className="text-[11px] text-slate-400 mt-1">Protection anti-phishing / spoofing</p>
-        </div>
+          <button type="submit" disabled={scanning} className="btn btn-primary">
+            {scanning && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+            {scanning ? "Analyse en cours" : "Lancer le scan"}
+          </button>
+        </form>
+        <p id="asm-help" className="muted mt-2 text-[13px]">
+          N&apos;analysez que les domaines dont vous avez l&apos;autorisation. {selectedTenant ? `Résultat rattaché à ${selectedTenant}.` : "Sans dossier actif, le scan reste interne."}
+        </p>
+        {validationError && <div className="mt-4"><Notice tone="bad">{validationError}</Notice></div>}
       </section>
+
+      {!hasResult ? (
+        <section className="panel">
+          <EmptyState title={scanning ? "Analyse en cours" : "Aucun résultat à afficher"}>
+            {scanning ? "Interrogation du DNS, du certificat TLS et des en-têtes HTTP." : "Le score, les constats et leurs preuves brutes apparaîtront ici après un scan."}
+          </EmptyState>
+        </section>
+      ) : (
+        <>
+          <section className="panel grid sm:grid-cols-[200px_minmax(0,1fr)]">
+            <div className="border-b border-slate-200 p-5 dark:border-slate-800 sm:border-b-0 sm:border-r">
+              <p className="muted text-sm">Score d&apos;exposition</p>
+              <p className="mt-1 text-4xl font-bold tabular-nums">{asmScore}<span className="muted text-base font-normal"> sur 100</span></p>
+              <p className="mt-3"><Tag tone={asmScore >= 80 ? "good" : "wait"}>{asmScore >= 80 ? "Exposition maîtrisée" : "Actions requises"}</Tag></p>
+            </div>
+            <dl className="divide-y divide-slate-100 dark:divide-slate-800">
+              {[["Certificat TLS", summary.tls], ["En-têtes HTTP", summary.http], ["Protection des emails", summary.dns]].map(([k, v]) => (
+                <div key={k} className="flex flex-wrap justify-between gap-x-6 gap-y-1 px-5 py-4 text-sm"><dt className="muted">{k}</dt><dd className="font-semibold">{v}</dd></div>
+              ))}
+            </dl>
+          </section>
+
+          <section className="panel overflow-hidden">
+            <PanelHeader title="Constats" description="Les risques créés sont comptés au tableau de bord jusqu'à la fin de la session." aside={<Tag tone="good">Scan LIVE</Tag>} />
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead><tr><th>Contrôle</th><th>Sévérité</th><th>Recommandation</th><th><span className="sr-only">Actions</span></th></tr></thead>
+                <tbody>
+                  {findings.map((f) => {
+                    const isConverted = convertedIds.includes(f.id);
+                    return (
+                      <tr key={f.id}>
+                        <td><p className="font-semibold">{f.control}</p><p className="muted text-[13px]">{f.mapped_control}</p></td>
+                        <td><Tag tone={severityTone[f.severity]}>{f.severity === "OK" ? "Conforme" : f.severity}</Tag></td>
+                        <td className="muted min-w-[200px]">{f.recommendation}</td>
+                        <td>
+                          <div className="flex justify-end gap-2">
+                            <button onClick={() => setRawProofModal(f)} className="btn btn-secondary btn-sm whitespace-nowrap">Voir la preuve</button>
+                            {f.severity !== "OK" && (
+                              <button onClick={() => handleConvertFindingToRisk(f)} disabled={isConverted} className="btn btn-primary btn-sm whitespace-nowrap">
+                                {isConverted ? "Risque créé" : "Créer un risque"}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
       )}
 
-      {findings.length === 0 && (
-        <div className="bg-white dark:bg-[#0F1E38] rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">
-          Aucun scan n&apos;a encore ete execute. Saisissez un domaine dont vous avez confirme la propriete
-          ou l&apos;autorisation et lancez l&apos;audit ASM.
-        </div>
-      )}
-
-      {/* Tableau détaillé des constats (Map -> Prove -> Convert to GRC Risk) */}
-      {findings.length > 0 && (
-      <section className="bg-white dark:bg-[#0F1E38] rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm overflow-x-auto">
-        <h2 className="text-sm font-extrabold mb-3">
-          Constats Techniques &amp; Liaison GRC (« Map → Prove »)
-        </h2>
-        <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-200 dark:border-slate-700 text-slate-500 bg-slate-50/80 dark:bg-slate-900/40 uppercase text-[11px]">
-            <tr>
-              <th className="py-3 px-3">Contrôle</th>
-              <th className="py-3 px-3">Sévérité</th>
-              <th className="py-3 px-3">Preuve technique brute</th>
-              <th className="py-3 px-3">Recommandation</th>
-              <th className="py-3 px-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {findings.map((f) => {
-              const isGap = f.severity !== "OK";
-              const isConverted = convertedIds.includes(f.id);
-              return (
-                <tr key={f.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                  <td className="py-3.5 px-3">
-                    <p className="font-bold text-slate-900 dark:text-white">{f.control}</p>
-                    <span className="text-[10px] font-semibold text-blue-700">{f.mapped_control}</span>
-                  </td>
-                  <td className="py-3.5 px-3">{severityBadge(f.severity)}</td>
-                  <td className="py-3.5 px-3">
-                    <button
-                      onClick={() => setRawProofModal(f)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-semibold text-[11px] hover:border-blue-400"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-blue-600" /> Voir la preuve brute
-                    </button>
-                  </td>
-                  <td className="py-3.5 px-3 text-slate-600 dark:text-slate-300 max-w-xs">{f.recommendation}</td>
-                  <td className="py-3.5 px-3 text-right">
-                    {isGap ? (
-                      <button
-                        onClick={() => handleConvertFindingToRisk(f)}
-                        disabled={isConverted}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition ${
-                          isConverted
-                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                            : "bg-[#0A192F] hover:bg-slate-800 text-white"
-                        }`}
-                      >
-                        {isConverted ? (
-                          <>
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Risque GRC créé
-                          </>
-                        ) : (
-                          <>
-                            <PlusCircle className="w-3.5 h-3.5 text-emerald-400" /> Convertir en Risque GRC
-                          </>
-                        )}
-                      </button>
-                    ) : (
-                      <span className="text-[11px] font-semibold text-emerald-600">Conforme</span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </section>
-      )}
-
-      {/* Modale Preuve Technique Brute */}
       {rawProofModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-[#0F1E38] rounded-2xl border border-slate-200 dark:border-slate-700 max-w-lg w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-blue-50 text-blue-700">
-                  Preuve Technique Brute ({scanMode})
-                </span>
-                <h3 className="text-base font-extrabold mt-1.5">{rawProofModal.control}</h3>
-              </div>
-              <button onClick={() => setRawProofModal(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
-                <X className="w-4 h-4" />
-              </button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4" role="dialog" aria-modal="true" aria-labelledby="proof-title"
+          onKeyDown={(e) => e.key === "Escape" && setRawProofModal(null)}>
+          <div className="panel w-full max-w-lg space-y-4 p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div><h3 id="proof-title" className="text-lg font-bold">{rawProofModal.control}</h3><p className="muted text-sm">Réponse brute relevée pendant le scan</p></div>
+              <button autoFocus onClick={() => setRawProofModal(null)} aria-label="Fermer" className="rounded-md p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="h-5 w-5" /></button>
             </div>
-            <pre className="p-3.5 rounded-xl bg-slate-950 text-emerald-400 font-mono text-xs overflow-x-auto whitespace-pre-wrap">
-              {rawProofModal.raw_proof}
-            </pre>
-            <div className="flex justify-end">
-              <button onClick={() => setRawProofModal(null)} className="px-4 py-2 rounded-lg bg-[#0A192F] text-white text-xs font-bold">
-                Fermer
-              </button>
-            </div>
+            <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-md bg-slate-100 p-4 dark:bg-slate-950">{rawProofModal.raw_proof}</pre>
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

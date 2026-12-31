@@ -35,6 +35,12 @@ async function deriveCodeChallengeS256(verifier: string): Promise<string> {
   return toBase64Url(new Uint8Array(digest));
 }
 
+/** Pages propres a Keycloak, servies par la meme origine que l'application. */
+export function keycloakLinks() {
+  const base = `${window.location.origin}/auth`;
+  return { account: `${base}/realms/cybertrust/account/`, admin: `${base}/admin/master/console/#/cybertrust` };
+}
+
 export async function loginWithKeycloakSSO(portal: PortalAudience = "grc") {
   const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
   const redirectUri = `${window.location.origin}${redirectPath(portal)}?portal=${portal}`;

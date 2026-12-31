@@ -115,11 +115,11 @@ Console auditeur → onglet « Scanner ASM » → lancer un scan sur `localhost`
 
 Utiliser deux navigateurs différents (ou un onglet normal + une fenêtre de navigation privée) pour simuler deux postes distincts.
 
-**Navigateur A — Auditeur** (`/grc`, compte `auditeur@cybertrust.inc`) : créer un dossier (organisation, secteur, domaine, email du client, offre).
+**Navigateur A — Auditeur** (`/grc`, compte `auditeur@cybertrust.inc`) : dans « Tableau de bord », cliquer sur « Nouveau client » et remplir le panneau (organisation, secteur, domaine, email du client, offre).
 
 **Navigateur B — Client** (`/`, compte `direction@entreprise-client.dj`) : le dossier créé par l'auditeur apparaît (preuve qu'il vient bien de la base de données partagée, pas d'un stockage local au navigateur A). Signer le NDA, déposer une pièce chiffrée dans le coffre-fort.
 
-**Navigateur A — Auditeur** : la pièce déposée par le client est visible ; la valider ; rédiger une synthèse réelle ; soumettre au RSSI.
+**Navigateur A — Auditeur** : la pièce déposée par le client est visible ; la valider dans « Preuves & conformité », choisir le dossier actif en haut de la page, répondre aux six contrôles et enregistrer l'évaluation (elle alimente le score du rapport client) ; puis, dans « Dossiers, offres & RSSI », rédiger une synthèse réelle et la transmettre au RSSI.
 
 **Compte RSSI** (`rssi@cybertrust.inc`, même navigateur ou un troisième) : valider avec un avis réel.
 
@@ -127,7 +127,7 @@ Utiliser deux navigateurs différents (ou un onglet normal + une fenêtre de nav
 
 ### 6.5 Vérification technique optionnelle (pour un testeur à l'aise avec les outils développeur)
 
-Intégrité du journal d'audit — nécessite un jeton d'accès (récupérable dans l'onglet *Réseau* des outils développeur du navigateur, après une action dans la console : chercher l'en-tête `Authorization: Bearer ...` d'une requête vers `/api/v1/...`) :
+Intégrité du journal d'audit — dans la console, « Gouvernance & accès » → « Vérifier la chaîne ». En ligne de commande, la même vérification nécessite un jeton d'accès (récupérable dans l'onglet *Réseau* des outils développeur du navigateur, après une action dans la console : chercher l'en-tête `Authorization: Bearer ...` d'une requête vers `/api/v1/...`) :
 ```bash
 curl -sk https://localhost:8443/api/v1/audit/verify-chain -H "Authorization: Bearer <jeton copié>"
 ```
