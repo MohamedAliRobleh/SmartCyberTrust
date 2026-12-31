@@ -10,7 +10,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import (
-    init_db, get_db, resolve_tenant_org_id, write_audit_log,
+    init_db, get_db, resolve_tenant_org_id, write_audit_log, set_rls_session,
     Organization, AppUser, Engagement, EvidenceDocument, GrcAudit, AsmScan,
 )
 from app.core.security import AuthenticatedUser, verify_bearer_token, require_roles
@@ -132,6 +132,7 @@ def create_engagement(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
 ):
+    set_rls_session(db, user.email, user.roles)
     domain = payload.domain.strip().lower()
     org = get_or_create_org(db, payload.company_name.strip(), payload.sector, domain)
     get_or_create_client_user(db, org.id, payload.client_email.strip().lower())
@@ -158,6 +159,7 @@ def list_engagements(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(verify_bearer_token),
 ):
+    set_rls_session(db, user.email, user.roles)
     query = db.query(Engagement, Organization).join(Organization, Engagement.org_id == Organization.id)
     if not user.has_role(*STAFF_ROLES):
         org_id = resolve_tenant_org_id(db, user.email, "CLIENT_RSSI")
@@ -167,6 +169,7 @@ def list_engagements(
 
 
 def _get_engagement_scoped(db: Session, engagement_id: str, user: AuthenticatedUser) -> tuple[Engagement, Organization]:
+    set_rls_session(db, user.email, user.roles)
     row = (
         db.query(Engagement, Organization)
         .join(Organization, Engagement.org_id == Organization.id)
@@ -285,6 +288,7 @@ def api_evaluate_grc(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
 ):
+    set_rls_session(db, user.email, user.roles)
     result = evaluate_grc_maturity(payload)
     record = GrcAudit(
         org_id=org_id,
@@ -309,6 +313,7 @@ def api_evaluate_grc(
 
 @app.get("/api/v1/grc/history")
 def api_grc_history(db: Session = Depends(get_db), user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES))):
+    set_rls_session(db, user.email, user.roles)
     rows = db.query(GrcAudit).order_by(GrcAudit.created_at.desc()).limit(10).all()
     return [
         {
@@ -405,6 +410,7 @@ def api_scan_domain(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
 ):
+    set_rls_session(db, user.email, user.roles)
     try:
         result = run_full_asm_scan(payload.domain)
     except SsrfBlockedError as exc:
@@ -433,6 +439,7 @@ def api_scan_domain(
 
 @app.get("/api/v1/asm/history")
 def api_asm_history(db: Session = Depends(get_db), user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES))):
+    set_rls_session(db, user.email, user.roles)
     rows = db.query(AsmScan).order_by(AsmScan.scanned_at.desc()).limit(10).all()
     return [{"id": r.id, "target_domain": r.target_domain, "asm_score": r.asm_score, "risk_level": r.risk_level} for r in rows]
 
@@ -456,6 +463,7 @@ async def api_vault_upload(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(verify_bearer_token),
 ):
+    set_rls_session(db, user.email, user.roles)
     target_org_id = resolve_tenant_org_id(db, user.email, "CLIENT_RSSI", org_id) if not user.has_role(*STAFF_ROLES) else org_id
 
     cipher_bytes = await file.read()
@@ -509,6 +517,7 @@ def api_vault_list(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(verify_bearer_token),
 ):
+    set_rls_session(db, user.email, user.roles)
     query = db.query(EvidenceDocument)
     if not user.has_role(*STAFF_ROLES):
         org_id = resolve_tenant_org_id(db, user.email, "CLIENT_RSSI")
@@ -539,6 +548,7 @@ def api_vault_download(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(verify_bearer_token),
 ):
+    set_rls_session(db, user.email, user.roles)
     record = db.query(EvidenceDocument).filter(EvidenceDocument.id == file_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="Document introuvable.")
@@ -575,6 +585,7 @@ def api_review_evidence(
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
 ):
+    set_rls_session(db, user.email, user.roles)
     record = db.query(EvidenceDocument).filter(EvidenceDocument.id == file_id).first()
     if not record:
         raise HTTPException(status_code=404, detail="Document introuvable.")

@@ -8,8 +8,12 @@ from sqlalchemy import create_engine, Column, String, Integer, Boolean, DateTime
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from fastapi import HTTPException
 
-DB_USER = os.getenv("POSTGRES_USER", "ct_admin")
-DB_PASS = os.getenv("POSTGRES_PASSWORD", "")
+# Le backend se connecte avec un role applicatif distinct du proprietaire des tables
+# (APP_DB_USER, cree par infra/postgres/04_app_role_rls.sh) : la RLS forcee sur les tables
+# multi-tenant ne protege rien si l'application se connecte avec le role proprietaire, qui
+# la contourne toujours. ct_admin (POSTGRES_USER) ne sert plus qu'aux migrations/init.
+DB_USER = os.getenv("APP_DB_USER", os.getenv("POSTGRES_USER", "ct_admin"))
+DB_PASS = os.getenv("APP_DB_PASSWORD", os.getenv("POSTGRES_PASSWORD", ""))
 DB_NAME = os.getenv("POSTGRES_DB", "cybertrust_grc")
 DB_HOST = os.getenv("POSTGRES_HOST", "postgres")
 
@@ -147,6 +151,19 @@ def resolve_tenant_org_id(db: Session, email: str, role: str, requested_org_id: 
     if not user or not user.org_id:
         raise HTTPException(status_code=403, detail="Aucun dossier client associe a ce compte.")
     return user.org_id
+
+
+def set_rls_session(db: Session, email: str, roles: list[str]) -> None:
+    """Positionne, pour la transaction en cours, les variables Postgres lues par les
+    politiques RLS declarees dans infra/postgres/01_core_schema.sql (defense en profondeur,
+    en plus — pas a la place — du filtre applicatif explicite de chaque requete).
+    set_config(..., is_local=true) = equivalent parametrable de SET LOCAL : la valeur
+    retombe automatiquement a la fin de la transaction, jamais ne fuite vers une requete
+    suivante qui reutiliserait la meme connexion du pool."""
+    is_staff = any(r in ("AUDITOR", "SUPER_ADMIN") for r in roles)
+    db.execute(text("SELECT set_config('app.is_staff', :v, true)"), {"v": "true" if is_staff else "false"})
+    org_id = "" if is_staff else (resolve_tenant_org_id(db, email, "CLIENT_RSSI") or "")
+    db.execute(text("SELECT set_config('app.current_org_id', :v, true)"), {"v": org_id})
 
 
 def write_audit_log(

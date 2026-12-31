@@ -95,19 +95,25 @@ CREATE TABLE asm_scans (
     scanned_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- RLS declaree ici ; appliquee reellement (role applicatif non proprietaire + FORCE ROW LEVEL SECURITY)
--- a l'etape 4 du plan. Pour le lot 1, l'isolation tenant est garantie cote application (WHERE org_id = :tenant
--- derive du token verifie dans chaque requete, voir app/core/security.py et app/main.py).
+-- RLS en defense en profondeur : meme si un bug applicatif oubliait un filtre org_id, Postgres
+-- refuse quand meme les lignes d'un autre tenant. Forcee et appliquee reellement par un role
+-- applicatif distinct du proprietaire des tables (voir 04_app_role_rls.sh). Le role de l'isolation
+-- primaire reste cote application (WHERE org_id = :tenant derive du token verifie, voir
+-- app/core/security.py et app/main.py) ; ceci est la seconde ligne de defense, pas la premiere.
+--
+-- app.is_staff = 'true' (positionne par le backend pour AUDITOR/SUPER_ADMIN, qui voient toutes
+-- les organisations) contourne le filtre par organisation ; app.current_org_id reste obligatoire
+-- pour CLIENT_RSSI/CLIENT_VIEWER.
 ALTER TABLE engagements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE evidence_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grc_audits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE asm_scans ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation_engagements ON engagements
-    USING (org_id::text = current_setting('app.current_org_id', true));
+    USING (current_setting('app.is_staff', true) = 'true' OR org_id::text = current_setting('app.current_org_id', true));
 CREATE POLICY tenant_isolation_evidence ON evidence_documents
-    USING (org_id::text = current_setting('app.current_org_id', true));
+    USING (current_setting('app.is_staff', true) = 'true' OR org_id::text = current_setting('app.current_org_id', true));
 CREATE POLICY tenant_isolation_grc ON grc_audits
-    USING (org_id::text = current_setting('app.current_org_id', true));
+    USING (current_setting('app.is_staff', true) = 'true' OR org_id::text = current_setting('app.current_org_id', true));
 CREATE POLICY tenant_isolation_asm ON asm_scans
-    USING (org_id::text = current_setting('app.current_org_id', true));
+    USING (current_setting('app.is_staff', true) = 'true' OR org_id::text = current_setting('app.current_org_id', true));

@@ -7,6 +7,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Lus par infra/postgres/04_app_role_rls.sh pour creer le role applicatif restreint.
+      APP_DB_USER: ${APP_DB_USER}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
     volumes:
       - pg_data:/var/lib/postgresql/data
       # Postgres execute TOUS les .sql de ce dossier, par ordre alphabetique, mais UNIQUEMENT
@@ -99,8 +102,14 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
+      # Role applicatif restreint (non proprietaire des tables, RLS forcee) : voir
+      # infra/postgres/04_app_role_rls.sh et database.py. POSTGRES_USER/PASSWORD restent
+      # ici uniquement pour d'eventuels scripts d'admin ; le backend ne s'en sert plus pour
+      # se connecter a la base.
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_USER: ${APP_DB_USER}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
