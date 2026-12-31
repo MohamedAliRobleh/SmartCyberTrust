@@ -2,7 +2,7 @@
 
 Plateforme souveraine d'audit de conformité (ISO 27001 / NIST CSF 2.0), de surveillance de surface d'attaque (ASM) et de protection des données (Coffre-fort Zero-Knowledge).
 
-**État réel du code, ce qui est demo/feuille de route, et comment tester : voir [`docs/ETAT_REEL.md`](docs/ETAT_REEL.md), [`docs/GUIDE_TEST.md`](docs/GUIDE_TEST.md) et [`docs/DEMO_5_MIN.md`](docs/DEMO_5_MIN.md).**
+**État réel du code, ce qui est demo/feuille de route, et comment tester : voir [`docs/ETAT_REEL.md`](docs/ETAT_REEL.md) et [`docs/GUIDE_TEST.md`](docs/GUIDE_TEST.md).**
 
 ## Adresses
 

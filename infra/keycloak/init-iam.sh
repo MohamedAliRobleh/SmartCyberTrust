@@ -45,7 +45,7 @@ if [ "$MFA_REQUIRED" != "false" ]; then MFA_REQUIRED=true; fi
   -s enabled=true \
   -s "defaultAction=$MFA_REQUIRED"
 
-# Roles RBAC (Moindre Privilege & Besoin d'en connaitre) — alignes sur PROJET_CYBERTRUST_INC_A_Z.md
+# Roles RBAC (Moindre Privilege & Besoin d'en connaitre)
 for ROLE in SUPER_ADMIN AUDITOR CLIENT_RSSI CLIENT_VIEWER; do
   "$KCADM" create roles -r "$REALM" -s "name=$ROLE" 2>/dev/null || true
 done
