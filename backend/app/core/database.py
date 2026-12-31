@@ -20,7 +20,13 @@ DB_HOST = os.getenv("POSTGRES_HOST", "postgres")
 DATABASE_URL = f"postgresql+psycopg2://{DB_USER}:{DB_PASS}@{DB_HOST}:5432/{DB_NAME}"
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+# expire_on_commit=False : sans ca, le PREMIER attribut lu sur un objet APRES db.commit()
+# (ex. record.id) declenche un rechargement SELECT dans une NOUVELLE transaction, qui ne
+# porte plus les variables de session RLS (set_config(..., is_local=true), reinitialisees
+# a chaque fin de transaction) — la ligne qu'on vient soi-meme de creer redevient alors
+# invisible a sa propre requete (RLS la filtre) et SQLAlchemy la rapporte comme supprimee.
+# Reproduit en conditions reelles sur /api/v1/asm/scan (voir docs/ETAT_REEL.md).
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, expire_on_commit=False, bind=engine)
 Base = declarative_base()
 
 

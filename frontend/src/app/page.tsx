@@ -1,10 +1,10 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { AuthPortalScreen } from "@/components/AuthPortals";
 import { ClientPortalView } from "@/components/ClientPortalView";
 import { OidcErrorBanner } from "@/components/OidcErrorBanner";
-import { exchangeOidcCode, logoutKeycloakSSO } from "@/lib/oidcAuth";
+import { exchangeOidcCode, logoutKeycloakSSO, refreshAccessToken } from "@/lib/oidcAuth";
 import { createAuthFetch } from "@/lib/apiClient";
 
 export default function ClientPublicEntry() {
@@ -13,7 +13,24 @@ export default function ClientPublicEntry() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [idToken, setIdToken] = useState<string | undefined>(undefined);
   const [authError, setAuthError] = useState<string | null>(null);
-  const authFetch = useMemo(() => createAuthFetch(accessToken), [accessToken]);
+  const accessTokenRef = useRef<string | null>(null);
+  useEffect(() => { accessTokenRef.current = accessToken; }, [accessToken]);
+  const refreshSession = useCallback(async () => {
+    const result = await refreshAccessToken("portal");
+    if (!result) {
+      setAuthenticated(false);
+      setAccessToken(null);
+      return null;
+    }
+    accessTokenRef.current = result.accessToken;
+    setAccessToken(result.accessToken);
+    if (result.idToken) setIdToken(result.idToken);
+    return result.accessToken;
+  }, []);
+  const authFetch = useMemo(
+    () => createAuthFetch({ getAccessToken: () => accessTokenRef.current, refresh: refreshSession }),
+    [refreshSession]
+  );
 
   useEffect(() => {
     const url = new URL(window.location.href);

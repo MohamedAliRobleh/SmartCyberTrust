@@ -148,8 +148,9 @@ def create_engagement(
         created_by_email=user.email,
     )
     db.add(engagement)
-    db.commit()
+    db.flush()
     db.refresh(engagement)
+    db.commit()
 
     write_audit_log(db, org.id, user.sub, user.email, "ENGAGEMENT_CREATED", "engagement", engagement.id, "SUCCESS",
                      {"company_name": org.name, "domain": domain})
@@ -209,8 +210,8 @@ def sign_nda(
     engagement.nda_signed_at = datetime.now(timezone.utc)
     engagement.nda_object_key = payload.nda_object_key
     engagement.nda_sha256 = payload.nda_sha256
-    db.commit()
     db.refresh(engagement)
+    db.commit()
 
     write_audit_log(db, org.id, user.sub, user.email, "NDA_SIGNED", "engagement", engagement.id, "SUCCESS",
                      {"signer": payload.signer_name, "sha256": payload.nda_sha256})
@@ -232,8 +233,8 @@ def submit_audit(
     engagement.stage = "EN_ATTENTE_VALIDATION_RSSI"
     engagement.auditor_summary = payload.summary
     engagement.auditor_submitted_at = datetime.now(timezone.utc)
-    db.commit()
     db.refresh(engagement)
+    db.commit()
 
     write_audit_log(db, org.id, user.sub, user.email, "AUDIT_SUBMITTED_TO_RSSI", "engagement", engagement.id, "SUCCESS", {})
     return _engagement_to_dict(engagement, org)
@@ -271,8 +272,8 @@ async def rssi_validate(
     engagement.rssi_signed_by = f"{user.email} (RSSI/COMSI — CyberTrust inc)"
     engagement.rssi_validated_at = validated_at
     engagement.report_signature_sha256 = signature_sha256
-    db.commit()
     db.refresh(engagement)
+    db.commit()
 
     write_audit_log(db, org.id, user.sub, user.email, "RSSI_VALIDATED_AND_DELIVERED", "engagement", engagement.id, "SUCCESS",
                      {"decision": payload.decision, "signature_sha256": signature_sha256})
@@ -304,8 +305,9 @@ def api_evaluate_grc(
         evaluated_by_email=user.email,
     )
     db.add(record)
-    db.commit()
+    db.flush()
     db.refresh(record)
+    db.commit()
     result["id"] = record.id
     if org_id:
         write_audit_log(db, org_id, user.sub, user.email, "GRC_EVALUATED", "grc_audit", record.id, "SUCCESS",
@@ -429,8 +431,9 @@ def api_scan_domain(
         scanned_by_email=user.email,
     )
     db.add(record)
-    db.commit()
+    db.flush()
     db.refresh(record)
+    db.commit()
     result["id"] = record.id
 
     if payload.org_id:
@@ -491,8 +494,9 @@ async def api_vault_upload(
         size_bytes=len(cipher_bytes),
     )
     db.add(record)
-    db.commit()
+    db.flush()
     db.refresh(record)
+    db.commit()
 
     write_audit_log(db, target_org_id or "GLOBAL", user.sub, user.email, "VAULT_UPLOAD", "evidence_document", record.id, "SUCCESS",
                      {"sha256": sha256_hash, "is_nda": is_nda, "classification": classification})

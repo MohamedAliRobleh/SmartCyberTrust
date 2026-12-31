@@ -25,6 +25,16 @@ if ! "$KCADM" get "realms/$REALM" >/dev/null 2>&1; then
     -s failureFactor=5
 fi
 
+# Jeton d'acces : 30 min (le defaut Keycloak de 5 min expirait en pleine demo des qu'un
+# auditeur passait plus de 5 min a lire le tableau de bord avant son premier scan ASM —
+# constat remonte par un testeur reel). Session SSO (porte le jeton de rafraichissement,
+# utilise par le frontend pour renouveler silencieusement le jeton d'acces) : 60 min
+# d'inactivite, 4h au total.
+"$KCADM" update "realms/$REALM" \
+  -s accessTokenLifespan=1800 \
+  -s ssoSessionIdleTimeout=3600 \
+  -s ssoSessionMaxLifespan=14400
+
 # MFA TOTP obligatoire a la premiere connexion (desactive pour les comptes de demo
 # cree ci-dessous via emailVerified=true + requiredActions=[] : voir docs/GUIDE_TEST.md)
 "$KCADM" update authentication/required-actions/CONFIGURE_TOTP \

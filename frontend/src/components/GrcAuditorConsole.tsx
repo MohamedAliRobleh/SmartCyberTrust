@@ -16,7 +16,7 @@ import { SovereignAiCopilot } from "./SovereignAiCopilot";
 import { PassphraseModal } from "./PassphraseModal";
 import { createAuthFetch, readApiError } from "@/lib/apiClient";
 import { encryptAndUploadZeroKnowledge, downloadAndDecryptVaultFile, WrongPassphraseError } from "@/lib/zeroKnowledgeCrypto";
-import { logoutKeycloakSSO, exchangeOidcCode } from "@/lib/oidcAuth";
+import { logoutKeycloakSSO, exchangeOidcCode, refreshAccessToken } from "@/lib/oidcAuth";
 import { computeMeshMetrics } from "@/lib/grcMeshStore";
 import { Organization, Engagement, listOrganizations, listEngagements } from "@/lib/engagementsApi";
 import { VaultDocument, listVaultDocuments, reviewEvidence } from "@/lib/vaultApi";
@@ -29,7 +29,24 @@ export function GrcAuditorConsole() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [idToken, setIdToken] = useState<string | undefined>(undefined);
-  const authFetch = useMemo(() => createAuthFetch(accessToken), [accessToken]);
+  const accessTokenRef = useRef<string | null>(null);
+  useEffect(() => { accessTokenRef.current = accessToken; }, [accessToken]);
+  const refreshSession = useCallback(async () => {
+    const result = await refreshAccessToken("grc");
+    if (!result) {
+      setAuthenticated(false);
+      setAccessToken(null);
+      return null;
+    }
+    accessTokenRef.current = result.accessToken;
+    setAccessToken(result.accessToken);
+    if (result.idToken) setIdToken(result.idToken);
+    return result.accessToken;
+  }, []);
+  const authFetch = useMemo(
+    () => createAuthFetch({ getAccessToken: () => accessTokenRef.current, refresh: refreshSession }),
+    [refreshSession]
+  );
 
   const [activeNav, setActiveNav] = useState<NavId>("dashboard");
   const [lang, setLang] = useState<"fr" | "en">("fr");

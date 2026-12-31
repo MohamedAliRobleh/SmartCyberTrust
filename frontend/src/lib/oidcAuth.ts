@@ -97,6 +97,8 @@ export async function exchangeOidcCode(code: string, returnedState: string | nul
   const tokens = await res.json();
   const payload = JSON.parse(atob(tokens.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
 
+  if (tokens.refresh_token) sessionStorage.setItem(`ct_refresh_token_${portal}`, tokens.refresh_token);
+
   return {
     accessToken: tokens.access_token as string,
     idToken: tokens.id_token as string | undefined,
@@ -106,7 +108,45 @@ export async function exchangeOidcCode(code: string, returnedState: string | nul
   };
 }
 
+/** Renouvelle le jeton d'acces (duree de vie courte, 30 min — voir infra/keycloak/init-iam.sh)
+ * avec le jeton de rafraichissement obtenu a la connexion, sans repasser par Keycloak en
+ * pleine page : evite qu'une session de demo de plus de 30 min se termine sur une erreur
+ * "Jeton expire" sans recours (constat remonte par un testeur reel). Retourne null si le
+ * jeton de rafraichissement est lui-meme absent/expire (session SSO vraiment terminee :
+ * l'appelant doit alors proposer une reconnexion complete). */
+export async function refreshAccessToken(portal: PortalAudience = "grc") {
+  const refreshToken = sessionStorage.getItem(`ct_refresh_token_${portal}`);
+  if (!refreshToken) return null;
+
+  const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    client_id: clientId,
+    refresh_token: refreshToken,
+  });
+
+  const res = await fetch(`${kcIssuer()}/protocol/openid-connect/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+  });
+
+  if (!res.ok) {
+    sessionStorage.removeItem(`ct_refresh_token_${portal}`);
+    return null;
+  }
+
+  const tokens = await res.json();
+  if (tokens.refresh_token) sessionStorage.setItem(`ct_refresh_token_${portal}`, tokens.refresh_token);
+
+  return {
+    accessToken: tokens.access_token as string,
+    idToken: tokens.id_token as string | undefined,
+  };
+}
+
 export function logoutKeycloakSSO(portal: PortalAudience = "grc", idToken?: string) {
+  sessionStorage.removeItem(`ct_refresh_token_${portal}`);
   const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
   const url = new URL(`${kcIssuer()}/protocol/openid-connect/logout`);
   url.searchParams.set("client_id", clientId);
