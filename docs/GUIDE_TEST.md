@@ -1,101 +1,152 @@
 # Guide de test — CyberTrust GRC
 
-Reproduit les critères d'acceptation du brief de durcissement : « un parcours complet passe dans deux navigateurs séparés ; un fichier chiffré puis déchiffré a le même SHA-256 que l'original ; une requête sans jeton est refusée ; un scan vers une IP privée est refusé ». Chaque section donne la commande ou le geste exact et le résultat attendu.
+Pour un membre du jury ou un testeur externe, sans connaissance préalable du projet. Testé pour fonctionner à l'identique sous **Windows**, **macOS** et **Linux** — les différences entre systèmes sont signalées explicitement à chaque étape où elles existent.
 
-## 0. Démarrer la plateforme
+Durée prévue : 15-20 minutes la première fois (dont ~5-10 min de téléchargement en arrière-plan), puis quelques minutes pour les démarrages suivants.
+
+## 0. Prérequis
+
+**Un seul logiciel à installer : Docker Desktop.** Tout le reste (base de données, serveur d'identité, API, interface web, IA) est packagé dedans — rien d'autre à configurer manuellement.
+
+- **Windows 10/11** : télécharger [Docker Desktop pour Windows](https://www.docker.com/products/docker-desktop/). L'installateur peut demander d'activer **WSL2** — accepter et redémarrer si demandé.
+- **macOS** (Intel ou Apple Silicon) : télécharger [Docker Desktop pour Mac](https://www.docker.com/products/docker-desktop/), choisir la version correspondant à votre puce (Intel ou Apple Silicon/M-series).
+- **Linux** : installer [Docker Engine + Docker Compose](https://docs.docker.com/engine/install/) selon votre distribution (ou Docker Desktop pour Linux, qui fonctionne aussi).
+
+**Configuration recommandée de la machine** : 16 Go de RAM (8 Go minimum, en acceptant un chargement plus lent du copilote IA), 10 Go d'espace disque libre. Dans Docker Desktop (Windows/Mac), vérifier dans *Settings → Resources* que **8 Go de RAM au moins** sont alloués à Docker.
+
+Vérifier que Docker fonctionne en ouvrant un terminal (voir §1) et en tapant :
+```bash
+docker --version
+docker compose version
+```
+Les deux doivent répondre avec un numéro de version, sans erreur.
+
+**Quel terminal utiliser ?**
+- **macOS / Linux** : l'application *Terminal* standard convient pour toutes les commandes de ce guide.
+- **Windows** : utiliser **Git Bash** (installé automatiquement avec [Git for Windows](https://git-scm.com/download/win)) plutôt que PowerShell ou l'Invite de commandes — les scripts du projet (`.sh`) sont écrits pour un shell de type Unix, que Git Bash fournit sur Windows. Après installation de Git, clic droit dans le dossier du projet → *« Git Bash Here »*.
+
+## 1. Récupérer le projet
+
+**Option A — avec Git** (recommandé) :
+```bash
+git clone https://github.com/MohamedAliRobleh/SmartCyberTrust.git
+cd SmartCyberTrust
+```
+
+**Option B — sans Git** : sur la page [github.com/MohamedAliRobleh/SmartCyberTrust](https://github.com/MohamedAliRobleh/SmartCyberTrust), bouton vert **« Code »** → **« Download ZIP »**, puis extraire l'archive et ouvrir un terminal dans le dossier extrait.
+
+## 2. Configurer l'environnement (une seule fois)
+
+Le projet a besoin d'un fichier `.env` contenant des mots de passe internes (base de données, identité). Un script génère ce fichier automatiquement avec des valeurs aléatoires fortes — rien à inventer :
+
+```bash
+bash scripts/setup_env.sh
+```
+
+Résultat attendu : `.env cree avec des mots de passe generes aleatoirement.` Ce fichier reste **local à votre machine** et n'est jamais envoyé nulle part (il est explicitement exclu de Git).
+
+## 3. Démarrer la plateforme
 
 ```bash
 docker compose up -d --build
 ```
 
-Attendre que `keycloak-init` se termine (il attend que Keycloak réponde, puis crée le royaume, les rôles et les comptes de démo) :
+Premier démarrage : compte plusieurs minutes (construction des images + téléchargement du modèle IA `qwen3:8b`, ~5 Go, et `bge-m3`, ~1,2 Go — la durée dépend de votre connexion internet). Les démarrages suivants sont beaucoup plus rapides.
 
+Attendre que la configuration de l'identité (Keycloak) se termine :
 ```bash
 docker logs ct_keycloak_init --tail 15 -f
 ```
+Dernière ligne attendue : `Keycloak cybertrust configure avec succes : roles RBAC, 2 clients SPA (PKCE S256), 3 comptes de demo.` (Ctrl+C pour quitter l'affichage des logs une fois cette ligne vue — la plateforme continue de tourner.)
 
-Dernière ligne attendue : `Keycloak cybertrust configure avec succes : roles RBAC, 2 clients SPA (PKCE S256), 3 comptes de demo.`
+Pour vérifier que tout est démarré :
+```bash
+docker compose ps
+```
+Tous les services doivent afficher `Up` (ou `Up (healthy)`).
 
-Les mots de passe des comptes de démo sont dans `.env` (`DEMO_AUDITOR_PASSWORD`, `DEMO_RSSI_PASSWORD`, `DEMO_CLIENT_PASSWORD`) — jamais affichés ici ni commités. Comptes :
+## 4. Accéder à la plateforme
 
-| Rôle | Email |
-|---|---|
-| AUDITOR | `auditeur@cybertrust.inc` |
-| SUPER_ADMIN (RSSI/COMSI) | `rssi@cybertrust.inc` |
-| CLIENT_RSSI | `direction@entreprise-client.dj` |
+Ouvrir dans un navigateur :
+- **`https://localhost:8443/`** → portail client
+- **`https://localhost:8443/grc`** → console auditeur
 
-## 1. Accès à la plateforme
+**Avertissement de certificat au premier accès : normal.** La plateforme utilise un vrai chiffrement TLS 1.3, mais avec un certificat généré localement (pas de certificat public possible pour `localhost`). Le navigateur affiche un avertissement de confidentialité — cliquer **« Avancé »** puis **« Continuer vers localhost »** (le libellé exact varie selon le navigateur). À faire une seule fois par navigateur et par machine.
 
-Ouvrir **`https://localhost:8443/`** (portail client) et **`https://localhost:8443/grc`** (console auditeur). Au premier accès, le navigateur affiche un avertissement de certificat : normal, c'est une CA locale générée par Caddy pour le TLS 1.3 (pas de CA publique possible pour `localhost`). Cliquer « Avancé » → « Continuer » une seule fois par navigateur.
+## 5. Comptes de démonstration
 
-## 2. Une requête sans jeton est refusée
+Les mots de passe ont été générés à l'étape 2, dans le fichier `.env` (ouvrable avec le Bloc-notes, TextEdit, VS Code, etc.) :
+
+| Rôle | Email | Variable dans `.env` |
+|---|---|---|
+| AUDITOR | `auditeur@cybertrust.inc` | `DEMO_AUDITOR_PASSWORD` |
+| SUPER_ADMIN (RSSI/COMSI) | `rssi@cybertrust.inc` | `DEMO_RSSI_PASSWORD` |
+| CLIENT_RSSI | `direction@entreprise-client.dj` | `DEMO_CLIENT_PASSWORD` |
+
+Se connecter via le bouton unique **« Authentification Unique Keycloak SSO »** — il n'y a volontairement aucun champ mot de passe sur les pages de CyberTrust elles-mêmes, uniquement sur l'écran Keycloak qui s'affiche ensuite.
+
+## 6. Scénarios de test
+
+### 6.1 Une requête sans authentification est refusée
 
 ```bash
 curl -sk -o /dev/null -w "%{http_code}\n" https://localhost:8443/api/v1/organizations
 ```
+Résultat attendu : `401`.
 
-Résultat attendu : `401`. Vérifié réellement le 2026-12-31 (voir `docs/ETAT_REEL.md`, constat #6).
+### 6.2 Un scan vers une cible privée est refusé
 
-## 3. Un scan vers une IP privée est refusé
+Console auditeur → onglet « Scanner ASM » → lancer un scan sur `localhost`. Résultat attendu : message d'erreur explicite, aucun scan exécuté (protection anti-SSRF côté serveur, pas seulement dans le navigateur).
 
-Dans la console auditeur (`/grc`), onglet « Scanner ASM », lancer un scan sur une cible qui résout vers une IP privée (ex. un nom de domaine local pointant vers `10.x`, `172.16-31.x`, `192.168.x`, ou `127.0.0.1`/`localhost`). Résultat attendu : l'API répond `400` avec un message explicite (`SsrfBlockedError`), aucun scan n'est exécuté. Reproductible directement :
+**Ne scanner que des domaines dont vous avez la propriété ou l'autorisation confirmée.**
+
+### 6.3 Un fichier chiffré puis déchiffré a la même empreinte SHA-256
+
+1. Coffre-fort → « Chiffrer & Déposer » → choisir un fichier → saisir une phrase secrète (8 caractères minimum).
+2. Noter l'empreinte SHA-256 affichée après l'upload.
+3. Télécharger le document → ressaisir la **même** phrase secrète → le fichier se déchiffre dans le navigateur.
+4. Vérifier que le fichier téléchargé a la même empreinte que l'original :
+   - **Windows (PowerShell)** : `Get-FileHash fichier_telecharge -Algorithm SHA256`
+   - **macOS** : `shasum -a 256 fichier_telecharge`
+   - **Linux** : `sha256sum fichier_telecharge`
+5. Contre-test : ressaisir une phrase secrète différente → le déchiffrement doit échouer avec une erreur explicite (jamais un fichier corrompu silencieux).
+
+### 6.4 Parcours complet dans deux navigateurs séparés
+
+Utiliser deux navigateurs différents (ou un onglet normal + une fenêtre de navigation privée) pour simuler deux postes distincts.
+
+**Navigateur A — Auditeur** (`/grc`, compte `auditeur@cybertrust.inc`) : créer un dossier (organisation, secteur, domaine, email du client, offre).
+
+**Navigateur B — Client** (`/`, compte `direction@entreprise-client.dj`) : le dossier créé par l'auditeur apparaît (preuve qu'il vient bien de la base de données partagée, pas d'un stockage local au navigateur A). Signer le NDA, déposer une pièce chiffrée dans le coffre-fort.
+
+**Navigateur A — Auditeur** : la pièce déposée par le client est visible ; la valider ; rédiger une synthèse réelle ; soumettre au RSSI.
+
+**Compte RSSI** (`rssi@cybertrust.inc`, même navigateur ou un troisième) : valider avec un avis réel.
+
+**Navigateur B — Client** : télécharger le rapport PDF — il contient les vraies données de ce dossier précis, pas un gabarit fixe.
+
+### 6.5 Vérification technique optionnelle (pour un testeur à l'aise avec les outils développeur)
+
+Intégrité du journal d'audit — nécessite un jeton d'accès (récupérable dans l'onglet *Réseau* des outils développeur du navigateur, après une action dans la console : chercher l'en-tête `Authorization: Bearer ...` d'une requête vers `/api/v1/...`) :
+```bash
+curl -sk https://localhost:8443/api/v1/audit/verify-chain -H "Authorization: Bearer <jeton copié>"
+```
+Résultat attendu : `{"valid": true, "broken_at_seq_id": null, ...}`.
+
+## 7. Arrêter la plateforme
 
 ```bash
-curl -sk -X POST https://localhost:8443/api/v1/asm/scan \
-  -H "Authorization: Bearer <jeton AUDITOR>" -H "Content-Type: application/json" \
-  -d '{"domain":"localhost"}'
+docker compose down
 ```
+Conserve toutes les données (base de données, coffre-fort) pour la prochaine fois. Ne **jamais** ajouter `-v` à cette commande sans le vouloir explicitement : cela supprimerait définitivement toutes les données.
 
-**Ne scanner que des domaines dont la propriété ou l'autorisation est confirmée** (règle du projet) ; ne jamais utiliser `anc.dj` par défaut.
+## 8. Problèmes courants
 
-## 4. Un fichier chiffré puis déchiffré a le même SHA-256
-
-1. Portail client ou console auditeur, onglet coffre-fort → « Chiffrer & Déposer » → choisir un fichier → saisir une phrase secrète (8 caractères minimum) → confirmer.
-2. Noter l'empreinte SHA-256 affichée dans le tableau après l'upload.
-3. Cliquer sur le document pour le télécharger → ressaisir la **même** phrase secrète.
-4. Comparer le fichier téléchargé à l'original : `sha256sum fichier_original` doit être strictement identique à l'empreinte affichée à l'étape 2.
-5. Contre-test : ressaisir une phrase secrète **différente** → le déchiffrement doit échouer avec une erreur explicite (pas de fichier corrompu silencieux, pas de contenu de substitution).
-
-## 5. Parcours complet dans deux navigateurs séparés
-
-Utiliser deux profils/navigateurs différents (ou un onglet normal + une fenêtre de navigation privée) pour simuler deux postes distincts.
-
-**Navigateur A — Auditeur** (`https://localhost:8443/grc`, connexion `auditeur@cybertrust.inc`) :
-1. Onglet « Dossiers & Validation RSSI » → créer un nouveau dossier (organisation, secteur, domaine, email du contact client, offre).
-2. Le dossier apparaît avec le statut `OFFRE_ENVOYEE`.
-
-**Navigateur B — Client** (`https://localhost:8443/`, connexion `direction@entreprise-client.dj`) :
-3. Le dossier créé par l'auditeur est visible (preuve que les données viennent bien de PostgreSQL, pas d'un `localStorage` local au navigateur A).
-4. Signer le NDA (nom, rôle, phrase secrète pour le chiffrement du NDA) → statut passe à `NDA_SIGNE_EN_COURS_AUDIT`.
-5. Déposer une pièce d'audit chiffrée dans le coffre-fort (même mécanisme qu'à la section 4).
-
-**Navigateur A — Auditeur :**
-6. Le NDA signé et la pièce déposée par le client (navigateur B) sont visibles.
-7. Valider/rejeter la pièce déposée (onglet preuves).
-8. Renseigner une synthèse d'audit réelle (pas de texte préempli) → soumettre au RSSI → statut `EN_ATTENTE_VALIDATION_RSSI`.
-
-**Navigateur A (ou un troisième) — RSSI** (connexion `rssi@cybertrust.inc`, rôle SUPER_ADMIN) :
-9. Valider ou réserver la décision, avec un avis réel → statut `LIVRE_AU_CLIENT`. Une signature SHA-256 du rapport est calculée et stockée.
-
-**Navigateur B — Client :**
-10. Le dossier affiche désormais la décision RSSI réelle. Télécharger le rapport PDF (« Historique ») → le PDF contient les vraies données de l'audit et la décision RSSI persistée, pas un formulaire fixe.
-
-## 6. Intégrité du journal d'audit
-
-```bash
-curl -sk https://localhost:8443/api/v1/audit/verify-chain -H "Authorization: Bearer <jeton AUDITOR ou SUPER_ADMIN>"
-```
-
-Résultat attendu : `{"valid": true, "broken_at_seq_id": null, "total_rows_checked": N}` où `N` croît à chaque action des sections précédentes (chaque action métier écrit une ligne dans `audit_logs`).
-
-## 7. Isolation multi-tenant (RLS Postgres)
-
-Scénario technique (nécessite un accès à la base, réservé à l'équipe) : avec le contexte Postgres positionné sur l'organisation A (`SET app.current_org_id = '<id org A>'; SET app.is_staff = 'false';`), une requête sur `engagements` ne retourne aucune ligne de l'organisation B — vérifié et documenté dans `docs/ETAT_REEL.md` (constat #11).
-
-## 8. Sauvegarde / restauration
-
-```bash
-./scripts/backup_restore.sh test
-```
-
-Exécute un cycle complet : sauvegarde de la base actuelle → restauration dans une base temporaire isolée → vérification des tables et de `verify_audit_chain()` → nettoyage. Doit se terminer par `Cycle sauvegarde -> restauration -> verification reussi.`
+| Symptôme | Cause probable / solution |
+|---|---|
+| `docker: command not found` | Docker Desktop n'est pas démarré, ou pas installé. Lancer l'application Docker Desktop et attendre l'icône verte avant de relancer les commandes. |
+| Un port est déjà utilisé (`port is already allocated`) | Un autre programme utilise déjà le port 8443, 8080, 3000 ou 8000. Fermer ce programme, ou signaler lequel pour adapter `docker-compose.yml`. |
+| `ct_keycloak_init` reste bloqué sur « Attente du demarrage de Keycloak » | Normal pendant 30-90 secondes au premier démarrage (Keycloak est lent à initialiser). Au-delà de 3 minutes, vérifier `docker logs ct_keycloak` pour une erreur. |
+| Le copilote IA répond lentement ou avec un texte générique | Les modèles Ollama sont peut-être encore en téléchargement (`docker logs ct_ollama_pull`) ou la machine manque de RAM pour l'inférence — un repli normatif statique, clairement étiqueté, s'affiche dans ce cas. |
+| Rien ne se passe en cliquant sur les boutons / page blanche | Vérifier que l'avertissement de certificat (étape 4) a bien été accepté sur `https://localhost:8443`, pas seulement sur `http://localhost:3000`. |
+| Antivirus ou pare-feu d'entreprise bloque l'accès | Certains pare-feux d'entreprise bloquent les ports non standards même en local. Tester depuis un réseau personnel si possible. |
