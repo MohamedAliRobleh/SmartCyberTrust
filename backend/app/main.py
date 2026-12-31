@@ -39,6 +39,7 @@ app.add_middleware(
 @app.on_event("startup")
 def on_startup():
     init_db()
+    ai_rag.start_model_preload()
 
 
 STAFF_ROLES = ("AUDITOR", "SUPER_ADMIN")

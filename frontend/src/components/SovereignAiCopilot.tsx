@@ -10,7 +10,7 @@ function EngineNote({ engine }: { engine: string }) {
   return (
     <p className="muted mt-3 flex flex-wrap items-center gap-2 text-[13px]">
       {!isModel && <Tag tone="wait">Texte type, non rédigé par l&apos;IA</Tag>}
-      {isModel ? engine : "Le modèle n'a pas répondu à temps."}
+      {engine}
     </p>
   );
 }

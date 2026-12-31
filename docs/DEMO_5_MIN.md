@@ -4,6 +4,8 @@ Script resserré pour une présentation devant le jury de l'ANC. Chaque minute c
 
 Prérequis : plateforme démarrée (`docker compose up -d --build`, voir `docs/GUIDE_TEST.md` §0), deux fenêtres de navigateur ouvertes (une sur `https://localhost:8443/grc`, une sur `https://localhost:8443/`), avertissement de certificat local déjà accepté une fois dans chacune.
 
+**Copilote IA :** démarrer la plateforme au moins 15 minutes avant, puis poser une question d'essai. Sans carte graphique, une réponse prend environ une minute : la lancer avant de commenter l'écran suivant.
+
 ## Minute 1 — Le problème et l'authentification réelle (pas de maquette)
 
 Montrer l'écran de connexion de la console GRC : **un seul bouton, « Authentification Unique Keycloak SSO + MFA »** — aucun champ mot de passe sur cette page. Se connecter avec le compte auditeur : mot de passe, puis code à 6 chiffres du téléphone (enregistrer les trois comptes dans l'application **avant** la démo). Message : *« Chaque rôle (auditeur, RSSI, client) passe par un fournisseur d'identité réel, Keycloak, pas par un formulaire qui accepterait n'importe quoi. »*

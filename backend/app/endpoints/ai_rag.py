@@ -1,4 +1,6 @@
 import os
+import threading
+import time
 from typing import List, Optional
 import httpx
 from fastapi import APIRouter, Depends
@@ -18,6 +20,51 @@ DATABASE_URL = os.getenv(
 ).replace("postgresql+asyncpg://", "postgresql://")
 
 engine_db = create_engine(DATABASE_URL, pool_pre_ping=True)
+
+# Sans carte graphique, charger le modele prend plusieurs minutes et Ollama annule le chargement
+# si l'appelant se deconnecte : une question ne doit donc jamais le declencher elle-meme. Un fil
+# de fond charge les deux modeles sans limite courte, et keep_alive les garde en memoire.
+# num_ctx doit rester identique partout, sinon Ollama recharge le modele.
+KEEP_ALIVE = "4h"
+LLM_CONTEXT = 2048
+LOADING_ENGINE = "Extraits du corpus, sans IA : le modèle se charge encore, réessayez dans quelques minutes"
+FAILED_ENGINE = "Extraits du corpus, sans IA : le modèle n'a pas répondu"
+_preload_lock = threading.Lock()
+
+
+def _preload_models():
+    if not _preload_lock.acquire(blocking=False):
+        return
+    try:
+        for _ in range(20):
+            try:
+                llm = {"model": LLM_MODEL, "keep_alive": KEEP_ALIVE, "options": {"num_ctx": LLM_CONTEXT}}
+                ok = httpx.post(f"{OLLAMA_URL}/api/generate", json=llm, timeout=1800).status_code == 200
+                emb = {"model": EMBED_MODEL, "prompt": "ok", "keep_alive": KEEP_ALIVE}
+                ok = httpx.post(f"{OLLAMA_URL}/api/embeddings", json=emb, timeout=1800).status_code == 200 and ok
+                if ok:
+                    return
+            except httpx.HTTPError:
+                pass
+            time.sleep(30)  # Ollama demarre, ou les modeles sont encore en telechargement.
+    finally:
+        _preload_lock.release()
+
+
+def start_model_preload():
+    threading.Thread(target=_preload_models, daemon=True).start()
+
+
+async def _models_ready() -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            loaded = [m["name"] for m in (await client.get(f"{OLLAMA_URL}/api/ps")).json().get("models", [])]
+    except (httpx.HTTPError, ValueError, KeyError):
+        loaded = []
+    ready = all(any(n == w or n == f"{w}:latest" for n in loaded) for w in (LLM_MODEL, EMBED_MODEL))
+    if not ready:
+        start_model_preload()
+    return ready
 
 NORMATIVE_CORPUS = [
     {"framework": "ISO/IEC 27001:2022", "control_code": "ISO A.5.1", "title": "Politiques de sécurité (PSSI)", "content": "Définir, approuver et publier une PSSI revue annuellement."},
@@ -44,7 +91,7 @@ class PolicyGenRequest(BaseModel):
 async def _get_embedding(prompt_text: str) -> Optional[List[float]]:
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
-            res = await client.post(f"{OLLAMA_URL}/api/embeddings", json={"model": EMBED_MODEL, "prompt": prompt_text})
+            res = await client.post(f"{OLLAMA_URL}/api/embeddings", json={"model": EMBED_MODEL, "prompt": prompt_text, "keep_alive": KEEP_ALIVE})
             if res.status_code == 200:
                 return res.json().get("embedding")
     except Exception:
@@ -80,9 +127,10 @@ def _matches_framework(framework: str, framework_filter: Optional[str]) -> bool:
     return keyword is not None and keyword.lower() in framework.lower()
 
 
-async def _retrieve_chunks(query: str, tenant_id: str, framework_filter: Optional[str] = None):
-    await _ensure_pgvector_seeded()
-    q_emb = await _get_embedding(query)
+async def _retrieve_chunks(query: str, tenant_id: str, framework_filter: Optional[str] = None, use_model: bool = True):
+    if use_model:
+        await _ensure_pgvector_seeded()
+    q_emb = await _get_embedding(query) if use_model else None
     if q_emb:
         try:
             vec_str = "[" + ",".join(str(x) for x in q_emb) + "]"
@@ -102,12 +150,14 @@ async def _retrieve_chunks(query: str, tenant_id: str, framework_filter: Optiona
     fallback = [c for c in NORMATIVE_CORPUS if _matches_framework(c["framework"], framework_filter)]
     return (fallback or NORMATIVE_CORPUS)[:3]
 
-async def _call_qwen3(prompt: str) -> Optional[str]:
+async def _call_qwen3(prompt: str, max_tokens: int) -> Optional[str]:
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=300.0) as client:
             resp = await client.post(
                 f"{OLLAMA_URL}/api/generate",
-                json={"model": LLM_MODEL, "prompt": prompt, "stream": False, "options": {"temperature": 0.2}},
+                # think=False : qwen3 redige sinon un long raisonnement cache avant de repondre.
+                json={"model": LLM_MODEL, "prompt": prompt, "stream": False, "think": False, "keep_alive": KEEP_ALIVE,
+                      "options": {"temperature": 0.2, "num_ctx": LLM_CONTEXT, "num_predict": max_tokens}},
             )
             if resp.status_code == 200:
                 return resp.json().get("response", "").strip()
@@ -117,14 +167,19 @@ async def _call_qwen3(prompt: str) -> Optional[str]:
 
 @router.post("/ask")
 async def ask_sovereign_rag(req: RagQueryRequest):
-    sources = await _retrieve_chunks(req.question, req.tenant_id, req.framework_filter)
+    ready = await _models_ready()
+    sources = await _retrieve_chunks(req.question, req.tenant_id, req.framework_filter, use_model=ready)
     ctx = "\n".join([f"- [{s['control_code']} | {s['framework']}] {s['title']}: {s['content']}" for s in sources])
-    prompt = f"Tu es l'expert GRC de CyberTrust inc ({req.organization_name} / {req.tenant_id}). Réponds en français de façon concise et structurée en citant ces sources et en rappelant la validation humaine RSSI.\n\nSOURCES:\n{ctx}\n\nQUESTION: {req.question}"
-    ans = await _call_qwen3(prompt)
+    prompt = f"Tu es l'expert GRC de CyberTrust inc ({req.organization_name} / {req.tenant_id}). Réponds en français en 4 phrases maximum, sans titre ni liste, en citant le code des sources utiles. Ne parle pas du RSSI et ne dis jamais qu'une mesure a été validée.\n\nSOURCES:\n{ctx}\n\nQUESTION: {req.question}"
+    ans = await _call_qwen3(prompt, 260) if ready else None
     engine = f"Ollama ({LLM_MODEL} + {EMBED_MODEL}) • PostgreSQL pgvector"
     if not ans:
-        engine = "Moteur RAG Normatif CyberTrust inc"
+        engine = FAILED_ENGINE if ready else LOADING_ENGINE
         ans = "\n".join([f"• **{s['control_code']} ({s['framework']})** : {s['content']}" for s in sources])
+    # Mention fixe, jamais redigee par le modele : il affirmait que le RSSI avait valide.
+    ans += "\n\nÀ faire valider par le RSSI avant tout usage."
+    if any("ANC" in s["framework"] for s in sources):
+        ans += " Les codes ANC sont provisoires, dans l'attente de la source officielle."
     return {"answer": ans, "engine": engine, "tenant_scope": req.tenant_id, "citations": sources}
 
 @router.post("/generate-policy")
@@ -132,9 +187,10 @@ async def generate_sovereign_policy(req: PolicyGenRequest):
     sources = NORMATIVE_CORPUS[:4]
     gaps = ", ".join(req.asm_gaps) if req.asm_gaps else "Renforcement CSP HTTP et revue trimestrielle IAM"
     prompt = f"Rédige un modèle opérationnel de {req.policy_type} en français pour {req.organization_name} ({req.sector}) aligné ISO 27001, NIST CSF 2.0 et ANC, incluant : {gaps}."
-    draft = await _call_qwen3(prompt)
+    ready = await _models_ready()
+    draft = await _call_qwen3(prompt, 800) if ready else None
     engine = f"Ollama ({LLM_MODEL} + {EMBED_MODEL}) • PostgreSQL pgvector"
     if not draft:
-        engine = "Générateur Normatif CyberTrust inc"
+        engine = (FAILED_ENGINE if ready else LOADING_ENGINE).replace("Extraits du corpus", "Texte type")
         draft = f"MODÈLE {req.policy_type} — {req.organization_name.upper()}\n1. Gouvernance & MFA (ISO A.5.1/A.5.15)\n2. TLS 1.3 & AES-256-GCM (NIST PR.DS)\n3. Remédiation : {gaps}\n4. Sauvegardes & Incident 72h (ISO A.8.13/ANC-07)"
     return {"policy_type": req.policy_type, "organization_name": req.organization_name, "engine": engine, "document_text": draft, "citations": sources}
