@@ -9,6 +9,8 @@ from fastapi.responses import Response
 from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
+from sqlalchemy import text
+
 from app.core.database import (
     init_db, get_db, resolve_tenant_org_id, write_audit_log, set_rls_session,
     Organization, AppUser, Engagement, EvidenceDocument, GrcAudit, AsmScan,
@@ -596,6 +598,22 @@ def api_review_evidence(
     write_audit_log(db, record.org_id or "GLOBAL", user.sub, user.email, "EVIDENCE_REVIEWED", "evidence_document", record.id, "SUCCESS",
                      {"validation_status": payload.validation_status})
     return {"id": record.id, "validation_status": record.validation_status, "reviewer_note": record.reviewer_note}
+
+
+# ---------------------------------------------------------------------------
+# Verification d'integrite du journal d'audit (Etape 4) : recalcule la chaine SHA-256
+# depuis la genese et dit exactement a quelle ligne elle casserait — falsification
+# DETECTABLE, jamais "infalsifiable" (regle du concours).
+# ---------------------------------------------------------------------------
+
+@app.get("/api/v1/audit/verify-chain")
+def api_verify_audit_chain(db: Session = Depends(get_db), user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES))):
+    row = db.execute(text("SELECT * FROM verify_audit_chain()")).first()
+    return {
+        "valid": row.valid,
+        "broken_at_seq_id": row.broken_at_seq_id,
+        "total_rows_checked": row.total_rows,
+    }
 
 
 from app.endpoints import ai_rag
