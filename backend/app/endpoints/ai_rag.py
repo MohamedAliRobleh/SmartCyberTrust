@@ -1,11 +1,13 @@
 import os
 from typing import List, Optional
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
 
-router = APIRouter()
+from app.core.security import require_roles
+
+router = APIRouter(dependencies=[Depends(require_roles("AUDITOR", "SUPER_ADMIN"))])
 
 OLLAMA_URL = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434")
 LLM_MODEL = os.getenv("OLLAMA_LLM_MODEL", "qwen3:8b")
@@ -66,6 +68,18 @@ async def _ensure_pgvector_seeded():
     except Exception:
         pass
 
+_FRAMEWORK_KEYWORDS = {"ISO": "ISO", "NIST": "NIST", "ANC": "ANC"}
+
+
+def _matches_framework(framework: str, framework_filter: Optional[str]) -> bool:
+    """Le filtre envoye par le copilote (ISO/NIST/ANC/ALL) etait recu mais jamais applique
+    (constat #16) : ni la requete pgvector ni le repli statique ne le respectaient."""
+    if not framework_filter or framework_filter == "ALL":
+        return True
+    keyword = _FRAMEWORK_KEYWORDS.get(framework_filter.upper())
+    return keyword is not None and keyword.lower() in framework.lower()
+
+
 async def _retrieve_chunks(query: str, tenant_id: str, framework_filter: Optional[str] = None):
     await _ensure_pgvector_seeded()
     q_emb = await _get_embedding(query)
@@ -74,14 +88,19 @@ async def _retrieve_chunks(query: str, tenant_id: str, framework_filter: Optiona
             vec_str = "[" + ",".join(str(x) for x in q_emb) + "]"
             with engine_db.connect() as conn:
                 rows = conn.execute(
-                    text("SELECT framework, control_code, title, content FROM rag_knowledge_chunks WHERE (tenant_id IS NULL OR tenant_id = :tid) AND embedding IS NOT NULL ORDER BY embedding <=> CAST(:vec AS vector) LIMIT 3"),
+                    text("SELECT framework, control_code, title, content FROM rag_knowledge_chunks WHERE (tenant_id IS NULL OR tenant_id = :tid) AND embedding IS NOT NULL ORDER BY embedding <=> CAST(:vec AS vector) LIMIT 12"),
                     {"tid": tenant_id, "vec": vec_str},
                 ).fetchall()
-                if rows:
-                    return [{"framework": r[0], "control_code": r[1], "title": r[2], "content": r[3]} for r in rows]
+                filtered = [
+                    {"framework": r[0], "control_code": r[1], "title": r[2], "content": r[3]}
+                    for r in rows if _matches_framework(r[0], framework_filter)
+                ]
+                if filtered:
+                    return filtered[:3]
         except Exception:
             pass
-    return NORMATIVE_CORPUS[:3]
+    fallback = [c for c in NORMATIVE_CORPUS if _matches_framework(c["framework"], framework_filter)]
+    return (fallback or NORMATIVE_CORPUS)[:3]
 
 async def _call_qwen3(prompt: str) -> Optional[str]:
     try:
