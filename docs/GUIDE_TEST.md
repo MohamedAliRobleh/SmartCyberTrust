@@ -1,6 +1,6 @@
 # Guide de test — CyberTrust GRC
 
-Pour un membre du jury ou un testeur externe, sans connaissance préalable du projet. Testé pour fonctionner à l'identique sous **Windows**, **macOS** et **Linux** — les différences entre systèmes sont signalées explicitement à chaque étape où elles existent.
+Pour un membre du jury ou un testeur externe, sans connaissance préalable du projet. Prévu pour **Windows**, **macOS** et **Linux**, et essayé sous Windows et Linux. Les différences entre systèmes sont signalées à chaque étape.
 
 Durée prévue : 15-20 minutes la première fois (dont ~5-10 min de téléchargement en arrière-plan), puis quelques minutes pour les démarrages suivants.
 
@@ -12,7 +12,7 @@ Durée prévue : 15-20 minutes la première fois (dont ~5-10 min de télécharge
 - **macOS** (Intel ou Apple Silicon) : télécharger [Docker Desktop pour Mac](https://www.docker.com/products/docker-desktop/), choisir la version correspondant à votre puce (Intel ou Apple Silicon/M-series).
 - **Linux** : installer [Docker Engine + Docker Compose](https://docs.docker.com/engine/install/) selon votre distribution (ou Docker Desktop pour Linux, qui fonctionne aussi).
 
-**Configuration recommandée de la machine** : 16 Go de RAM (8 Go minimum, en acceptant un chargement plus lent du copilote IA), 10 Go d'espace disque libre. Dans Docker Desktop (Windows/Mac), vérifier dans *Settings → Resources* que **8 Go de RAM au moins** sont alloués à Docker.
+**Configuration recommandée de la machine** : 16 Go de RAM (8 Go minimum, en acceptant un chargement plus lent du copilote IA), 30 Go d'espace disque libre (les images et les modèles d'IA occupent près de 20 Go). Dans Docker Desktop (Windows/Mac), vérifier dans *Settings → Resources* que **8 Go de RAM au moins** sont alloués à Docker.
 
 Vérifier que Docker fonctionne en ouvrant un terminal (voir §1) et en tapant :
 ```bash
@@ -183,7 +183,7 @@ Résultat attendu : `{"valid": true, "broken_at_seq_id": null, ...}`.
 ```bash
 docker compose down
 ```
-Conserve toutes les données (base de données, coffre-fort) pour la prochaine fois. Ne **jamais** ajouter `-v` à cette commande sans le vouloir explicitement : cela supprimerait définitivement toutes les données.
+Conserve la base de données et le coffre-fort pour la prochaine fois. Les inscriptions MFA sont à refaire (voir section 5) ; `docker compose stop` les conserve. Ne **jamais** ajouter `-v` à cette commande sans le vouloir explicitement : cela supprimerait définitivement toutes les données.
 
 ## 8. Problèmes courants
 
