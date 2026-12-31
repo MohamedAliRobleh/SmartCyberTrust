@@ -44,13 +44,24 @@ def evaluate_grc_maturity(data: GRCAuditInput) -> dict:
         else "Critique"
     )
 
+    # Alignement par referentiel = moyenne des controles qui relevent de ce referentiel
+    # (pas une formule inventee sur le score global). Mapping de controles a verifier/etoffer
+    # avec un referentiel officiel avant de le presenter comme une certification (voir regles projet).
+    iso_controls = ["mfa_enabled", "encryption_at_rest", "access_review_quarterly"]
+    nist_controls = ["encryption_at_rest", "regular_backups", "incident_response_plan"]
+
+    def alignment_pct(controls: list[str]) -> int:
+        total = len(controls)
+        met = sum(1 for c in controls if payload.get(c))
+        return round(100 * met / total) if total else 0
+
     return {
         "platform": "CyberTrust GRC — CyberTrust - CT inc",
         "organization": data.organization_name,
         "sector": data.sector,
         "maturity_score": score,
         "maturity_level": maturity_label,
-        "iso27001_alignment": min(100, int(score * 1.03)),
-        "nist_csf_alignment": min(100, int(score * 0.96)),
+        "iso27001_alignment": alignment_pct(iso_controls),
+        "nist_csf_alignment": alignment_pct(nist_controls),
         "remediation_plan": remediation_plan,
     }

@@ -51,7 +51,8 @@ CREATE TABLE engagements (
 
 CREATE TABLE evidence_documents (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    org_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    -- NULL = document interne CyberTrust non lie a un client (coffre-fort auditeur).
+    org_id UUID REFERENCES organizations(id) ON DELETE CASCADE,
     engagement_id UUID REFERENCES engagements(id) ON DELETE SET NULL,
     s3_object_key VARCHAR(512) UNIQUE NOT NULL,
     encrypted_filename VARCHAR(512) NOT NULL,

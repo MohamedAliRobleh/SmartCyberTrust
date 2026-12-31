@@ -159,11 +159,22 @@ def build_executive_pdf(audit_data: dict) -> bytes:
         ]))
         story.append(rem_table)
 
-    story.append(Spacer(1, 22))
+    story.append(Spacer(1, 16))
+
+    # Decision RSSI / COMSI (Human-in-the-Loop), si le dossier en a une
+    rssi_decision = audit_data.get("rssi_decision")
+    if rssi_decision:
+        story.append(Paragraph("3. Validation Human-in-the-Loop (RSSI / COMSI)", section_style))
+        rssi_label = "APPROUVÉ POUR LIVRAISON" if rssi_decision == "APPROUVE" else "APPROUVÉ AVEC RÉSERVES MINEURES"
+        story.append(Paragraph(
+            f"Décision : <b>{rssi_label}</b><br/>Validé par : {audit_data.get('rssi_signed_by', 'RSSI / COMSI — CyberTrust inc')}",
+            body_style,
+        ))
+        story.append(Spacer(1, 12))
 
     # Signature & empreinte d'intégrité
     sig_hash = hashlib.sha256(f"{org}-{score}-{now_str}".encode()).hexdigest()[:32].upper()
-    story.append(Paragraph("3. Attestation & Intégrité Documentaire", section_style))
+    story.append(Paragraph("4. Attestation & Intégrité Documentaire", section_style))
     story.append(Paragraph(
         f"Ce rapport exécutif a été généré automatiquement par la plateforme souveraine <b>CyberTrust GRC</b> "
         f"(<b>CyberTrust - CT inc</b>).<br/>"
