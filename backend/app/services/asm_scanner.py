@@ -149,41 +149,106 @@ def check_tls_certificate(domain: str) -> dict:
         return {"valid": False, "protocol": None, "days_remaining": 0, "error": str(e), "score": 0}
 
 
+# Suffixes d'hebergeurs ou chaque client recoit un sous-domaine sans acces a la zone DNS :
+# recommander d'y publier un enregistrement serait inapplicable. Liste volontairement courte.
+SHARED_HOSTING_SUFFIXES = (
+    "vercel.app", "netlify.app", "github.io", "gitlab.io", "pages.dev", "workers.dev", "web.app",
+    "firebaseapp.com", "herokuapp.com", "azurewebsites.net", "onrender.com", "fly.dev", "cloudfront.net",
+)
+_DMARC_POLICIES = ("none", "quarantine", "reject")
+
+
+def _txt_records(name: str) -> Optional[list[str]]:
+    """[] = le DNS repond qu'il n'y a rien ; None = pas de reponse exploitable. Les confondre
+    ferait passer une panne DNS pour une absence de protection."""
+    try:
+        return [b"".join(r.strings).decode("utf-8", "replace").strip() for r in dns.resolver.resolve(name, "TXT", lifetime=4.0)]
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        return []
+    except Exception:
+        return None
+
+
+def _lookup_dmarc(domain: str) -> dict:
+    """Cherche la politique sur le domaine, puis sur ses parents (sans interroger le TLD).
+    Statuts : publie, herite, absent, invalide, indetermine."""
+    labels = domain.split(".")
+    for i in range(max(1, len(labels) - 1)):
+        source = ".".join(labels[i:])
+        records = _txt_records(f"_dmarc.{source}")
+        if records is None:
+            return {"status": "indetermine", "policy": None, "source": source, "record": None}
+        records = [r for r in records if r.split(";")[0].replace(" ", "").lower() == "v=dmarc1"]
+        if not records:
+            continue
+        # Lecture balise par balise : chercher "p=reject" dans le texte confondait p= et sp=.
+        tags = {k.strip().lower(): v.strip().lower() for k, _, v in (t.partition("=") for t in records[0].split(";"))}
+        policy = tags.get("p")
+        if i > 0 and tags.get("sp") in _DMARC_POLICIES:
+            policy = tags["sp"]
+        if len(records) > 1 or policy not in _DMARC_POLICIES:
+            return {"status": "invalide", "policy": None, "source": source, "record": " || ".join(records)}
+        return {"status": "herite" if i else "publie", "policy": policy, "source": source, "record": records[0]}
+    return {"status": "absent", "policy": None, "source": None, "record": None}
+
+
 def check_email_security(domain: str) -> dict:
     # Lecture DNS TXT via le resolveur systeme/configure : pas de connexion a une IP
     # arbitraire fournie par la cible, donc hors perimetre anti-SSRF.
-    spf_found = False
-    dmarc_policy = "none"
-    score = 0
+    txt = _txt_records(domain)
+    spf_found = None if txt is None else any(r.lower().split(" ")[0] == "v=spf1" for r in txt)
+    dmarc = _lookup_dmarc(domain)
+    return {
+        "spf_configured": spf_found,
+        "dmarc_status": dmarc["status"],
+        "dmarc_policy": dmarc["policy"],
+        "dmarc_source": dmarc["source"],
+        "dmarc_record": dmarc["record"],
+        "shared_hosting": next((s for s in SHARED_HOSTING_SUFFIXES if domain.endswith("." + s)), None),
+        "score": (15 if spf_found else 0) + {"reject": 20, "quarantine": 15, "none": 5}.get(dmarc["policy"], 0),
+    }
 
-    try:
-        txt_records = dns.resolver.resolve(domain, "TXT", lifetime=4.0)
-        for rdata in txt_records:
-            txt = rdata.to_text().strip('"')
-            if txt.startswith("v=spf1"):
-                spf_found = True
-                score += 15
-    except Exception:
-        pass
 
-    try:
-        dmarc_records = dns.resolver.resolve(f"_dmarc.{domain}", "TXT", lifetime=4.0)
-        for rdata in dmarc_records:
-            txt = rdata.to_text().strip('"')
-            if "v=DMARC1" in txt:
-                if "p=reject" in txt:
-                    dmarc_policy = "reject"
-                    score += 20
-                elif "p=quarantine" in txt:
-                    dmarc_policy = "quarantine"
-                    score += 15
-                else:
-                    dmarc_policy = "none"
-                    score += 5
-    except Exception:
-        pass
+def _dmarc_label(email: dict) -> str:
+    fixed = {"absent": "absent", "invalide": "invalide", "indetermine": "non vérifié"}.get(email["dmarc_status"])
+    if fixed:
+        return fixed
+    return f"p={email['dmarc_policy']}" + (f" (hérité de {email['dmarc_source']})" if email["dmarc_status"] == "herite" else "")
 
-    return {"spf_configured": spf_found, "dmarc_policy": dmarc_policy, "score": score}
+
+def _spf_label(email: dict) -> str:
+    return {True: "OK", False: "absent", None: "non vérifié"}[email["spf_configured"]]
+
+
+def _assess_email(email: dict) -> tuple[str, str]:
+    """Gravite et recommandation, adaptees a ce que le proprietaire du site peut reellement faire."""
+    spf, status, policy, host = email["spf_configured"], email["dmarc_status"], email["dmarc_policy"], email["shared_hosting"]
+    if spf is None or status == "indetermine":
+        return "Moyen", "Le DNS n'a pas répondu pour au moins un enregistrement : relancer le scan avant de conclure."
+    if host and status != "publie":
+        advice = (f"Aucun enregistrement à publier ici : la zone DNS appartient à l'hébergeur ({host}). "
+                  "Pour envoyer des emails ou maîtriser SPF et DMARC, utiliser votre propre nom de domaine.")
+        return ("OK" if policy == "reject" else "Moyen"), advice
+
+    steps = []
+    if not spf:
+        steps.append("Publier un enregistrement SPF (« v=spf1 -all » si ce domaine n'envoie aucun email).")
+    if status == "absent":
+        steps.append("Publier un enregistrement DMARC sur votre domaine principal : commencer par p=none avec des rapports (rua), puis viser p=reject.")
+    elif status == "invalide":
+        steps.append(f"Corriger l'enregistrement _dmarc.{email['dmarc_source']} : un seul enregistrement, avec une balise p= valide.")
+    elif policy == "none":
+        steps.append(f"DMARC est publié sur {email['dmarc_source']}, mais en simple surveillance : analyser les rapports, puis passer à quarantine et à reject.")
+    elif policy == "quarantine":
+        steps.append(f"Passer la politique DMARC de {email['dmarc_source']} de quarantine à reject une fois les rapports vérifiés.")
+
+    if spf and policy == "reject":
+        severity = "OK"
+    elif spf or policy in ("quarantine", "reject"):
+        severity = "Moyen"
+    else:
+        severity = "Élevé"
+    return severity, " ".join(steps) or "Conserver SPF et la politique DMARC p=reject."
 
 
 def check_http_headers(domain: str) -> dict:
@@ -234,7 +299,7 @@ def run_full_asm_scan(domain: str) -> dict:
         "summary": {
             "tls": f"{tls.get('protocol') or 'N/A'} ({tls.get('days_remaining', 0)}j)",
             "http": "HSTS OK" if http["headers"].get("strict-transport-security") else "HSTS Manquant",
-            "dns": f"SPF {'OK' if email['spf_configured'] else 'Manquant'} • DMARC {email['dmarc_policy']}",
+            "dns": f"SPF {_spf_label(email)}, DMARC {_dmarc_label(email)}",
         },
         "findings": _build_findings(tls, email, http),
         "tls_status": tls,
@@ -256,12 +321,13 @@ def _build_findings(tls: dict, email: dict, http: dict) -> list[dict]:
         "mapped_control": "ISO A.8.24 / NIST PR.DS",
     })
 
+    email_severity, email_advice = _assess_email(email)
     findings.append({
         "id": "ASM-DNS-01",
         "control": "Securite Email SPF & DMARC",
-        "severity": "OK" if email["dmarc_policy"] == "reject" and email["spf_configured"] else "Moyen" if email["spf_configured"] or email["dmarc_policy"] != "none" else "Élevé",
-        "raw_proof": f"SPF configure={email['spf_configured']} | DMARC policy={email['dmarc_policy']}",
-        "recommendation": "Publier un enregistrement SPF et une politique DMARC p=reject.",
+        "severity": email_severity,
+        "raw_proof": f"SPF={_spf_label(email)} | DMARC={_dmarc_label(email)} | Enregistrement={email['dmarc_record'] or '-'}",
+        "recommendation": email_advice,
         "mapped_control": "ISO A.5.15 / ANC-01",
     })
 
