@@ -1,0 +1,102 @@
+export type PortalAudience = "grc" | "portal";
+
+const KC_ISSUER = "http://localhost:8180/auth/realms/cybertrust";
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function generateRandomString(byteLength = 32): string {
+  const array = new Uint8Array(byteLength);
+  window.crypto.getRandomValues(array);
+  return toBase64Url(array);
+}
+
+async function deriveCodeChallengeS256(verifier: string): Promise<string> {
+  const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return toBase64Url(new Uint8Array(digest));
+}
+
+export async function loginWithKeycloakSSO(portal: PortalAudience = "grc") {
+  const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
+  const redirectUri = `${window.location.origin}/?portal=${portal}`;
+  const verifier = generateRandomString(48);
+  const challenge = await deriveCodeChallengeS256(verifier);
+  const state = generateRandomString(24);
+  const nonce = generateRandomString(24);
+
+  sessionStorage.setItem("ct_pkce_verifier", verifier);
+  sessionStorage.setItem("ct_oidc_state", state);
+  sessionStorage.setItem("ct_oidc_nonce", nonce);
+  sessionStorage.setItem("ct_oidc_portal", portal);
+
+  const url = new URL(`${KC_ISSUER}/protocol/openid-connect/auth`);
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", redirectUri);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", "openid profile email");
+  url.searchParams.set("state", state);
+  url.searchParams.set("nonce", nonce);
+  url.searchParams.set("code_challenge", challenge);
+  url.searchParams.set("code_challenge_method", "S256");
+
+  window.location.assign(url.toString());
+}
+
+export async function exchangeOidcCode(code: string, returnedState: string | null) {
+  const savedState = sessionStorage.getItem("ct_oidc_state");
+  const verifier = sessionStorage.getItem("ct_pkce_verifier");
+  const portal = (sessionStorage.getItem("ct_oidc_portal") as PortalAudience) || "grc";
+
+  if (!returnedState || returnedState !== savedState || !verifier) {
+    throw new Error("Validation PKCE/State échouée (risque CSRF ou session expirée).");
+  }
+
+  const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
+  const redirectUri = `${window.location.origin}/?portal=${portal}`;
+
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: clientId,
+    code,
+    redirect_uri: redirectUri,
+    code_verifier: verifier,
+  });
+
+  const res = await fetch(`${KC_ISSUER}/protocol/openid-connect/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+  });
+
+  sessionStorage.removeItem("ct_pkce_verifier");
+  sessionStorage.removeItem("ct_oidc_state");
+
+  if (!res.ok) {
+    throw new Error(`Échec de l'échange de jeton Keycloak (${res.status}).`);
+  }
+
+  const tokens = await res.json();
+  const payload = JSON.parse(atob(tokens.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+
+  return {
+    accessToken: tokens.access_token as string,
+    idToken: tokens.id_token as string | undefined,
+    email: (payload.email || payload.preferred_username || "utilisateur@cybertrust.inc") as string,
+    exp: payload.exp as number,
+    portal,
+  };
+}
+
+export function logoutKeycloakSSO(portal: PortalAudience = "grc", idToken?: string) {
+  const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
+  const url = new URL(`${KC_ISSUER}/protocol/openid-connect/logout`);
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("post_logout_redirect_uri", `${window.location.origin}/`);
+  if (idToken) url.searchParams.set("id_token_hint", idToken);
+  window.location.assign(url.toString());
+}
