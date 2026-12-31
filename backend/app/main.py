@@ -42,6 +42,10 @@ def on_startup():
 
 
 STAFF_ROLES = ("AUDITOR", "SUPER_ADMIN")
+# Separation des taches : l'auditeur produit l'audit, le RSSI (SUPER_ADMIN) le controle. Les
+# routes qui produisent exigent AUDIT_ROLE, l'avis final exige RSSI_ROLE ; la lecture est commune.
+AUDIT_ROLE = "AUDITOR"
+RSSI_ROLE = "SUPER_ADMIN"
 ANY_ROLE = ("AUDITOR", "SUPER_ADMIN", "CLIENT_RSSI", "CLIENT_VIEWER")
 
 
@@ -133,7 +137,7 @@ def _engagement_to_dict(e: Engagement, org: Organization) -> dict:
 def create_engagement(
     payload: CreateEngagementRequest,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
+    user: AuthenticatedUser = Depends(require_roles(AUDIT_ROLE)),
 ):
     set_rls_session(db, user.email, user.roles)
     domain = payload.domain.strip().lower()
@@ -229,9 +233,11 @@ def submit_audit(
     engagement_id: str,
     payload: SubmitAuditRequest,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
+    user: AuthenticatedUser = Depends(require_roles(AUDIT_ROLE)),
 ):
     engagement, org = _get_engagement_scoped(db, engagement_id, user)
+    if engagement.stage != "NDA_SIGNE_EN_COURS_AUDIT":
+        raise HTTPException(status_code=409, detail="La synthese ne peut etre transmise que pendant l'audit, une seule fois.")
     engagement.stage = "EN_ATTENTE_VALIDATION_RSSI"
     engagement.auditor_summary = payload.summary
     engagement.auditor_submitted_at = datetime.now(timezone.utc)
@@ -260,9 +266,13 @@ async def rssi_validate(
     engagement_id: str,
     payload: RssiValidateRequest,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_roles("SUPER_ADMIN")),
+    user: AuthenticatedUser = Depends(require_roles(RSSI_ROLE)),
 ):
+    if user.has_role(AUDIT_ROLE):
+        raise HTTPException(status_code=403, detail="Un compte auditeur ne peut pas valider un audit, meme s'il a aussi le role RSSI.")
     engagement, org = _get_engagement_scoped(db, engagement_id, user)
+    if engagement.stage != "EN_ATTENTE_VALIDATION_RSSI":
+        raise HTTPException(status_code=409, detail="L'avis du RSSI exige une synthese transmise par l'auditeur, et ne se rend qu'une fois.")
     validated_at = datetime.now(timezone.utc)
 
     import hashlib
@@ -293,7 +303,7 @@ def api_evaluate_grc(
     payload: GRCAuditInput,
     org_id: Optional[str] = None,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
+    user: AuthenticatedUser = Depends(require_roles(AUDIT_ROLE)),
 ):
     set_rls_session(db, user.email, user.roles)
     result = evaluate_grc_maturity(payload)
@@ -338,7 +348,7 @@ def api_grc_history(db: Session = Depends(get_db), user: AuthenticatedUser = Dep
 def api_export_grc_pdf(
     payload: GRCAuditInput,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
+    user: AuthenticatedUser = Depends(require_roles(AUDIT_ROLE)),
 ):
     """Export PDF a partir d'un formulaire REMPLI PAR L'AUDITEUR (reponses reelles saisies
     dans la console GRC) : legitime, car ce n'est pas une donnee renvoyee par le client."""
@@ -416,7 +426,7 @@ class DomainScanRequest(BaseModel):
 def api_scan_domain(
     payload: DomainScanRequest,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
+    user: AuthenticatedUser = Depends(require_roles(AUDIT_ROLE)),
 ):
     set_rls_session(db, user.email, user.roles)
     try:
@@ -593,7 +603,7 @@ def api_review_evidence(
     file_id: str,
     payload: ReviewEvidenceRequest,
     db: Session = Depends(get_db),
-    user: AuthenticatedUser = Depends(require_roles(*STAFF_ROLES)),
+    user: AuthenticatedUser = Depends(require_roles(AUDIT_ROLE)),
 ):
     set_rls_session(db, user.email, user.roles)
     record = db.query(EvidenceDocument).filter(EvidenceDocument.id == file_id).first()

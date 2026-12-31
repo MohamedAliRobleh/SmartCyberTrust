@@ -13,11 +13,13 @@ import { EmptyState, Meter, Notice, PanelHeader, STAGES, Tag, stageInfo, stageTo
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
 export function DashboardTab({
-  authFetch, engagements, docs, riskCount, onCreated, onOpenEngagement, onOpenEvidence,
+  authFetch, engagements, docs, isRssi, riskCount, onCreated, onOpenEngagement, onOpenEvidence,
 }: {
   authFetch: AuthFetch;
   engagements: Engagement[];
   docs: VaultDocument[];
+  /** Le RSSI controle : ni creation de client, ni decision sur les preuves (refusees aussi par l'API). */
+  isRssi: boolean;
   riskCount: number;
   onCreated: () => Promise<void>;
   onOpenEngagement: (id: string) => void;
@@ -28,6 +30,9 @@ export function DashboardTab({
   const metrics = computeMeshMetrics(docs);
   const pendingDocs = docs.filter((d) => d.validation_status === "Proposée").length;
   const openCount = engagements.filter((e) => e.stage !== "LIVRE_AU_CLIENT").length;
+  const toValidate = engagements.filter((e) => e.stage === "EN_ATTENTE_VALIDATION_RSSI").length;
+  // Pour le RSSI, ce qui attend son avis passe en tete.
+  const rows = isRssi ? [...engagements].sort((a, b) => Number(b.stage === "EN_ATTENTE_VALIDATION_RSSI") - Number(a.stage === "EN_ATTENTE_VALIDATION_RSSI")) : engagements;
   const newClient = () => setDrawerOpen(true);
 
   return (
@@ -36,12 +41,14 @@ export function DashboardTab({
       <section className="rounded-2xl bg-[#0A192F] px-5 py-7 text-white dark:bg-[#0F1E38] sm:px-9 sm:py-9">
         <div className="flex flex-wrap items-center justify-between gap-5">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">Tableau de bord</h1>
+            <h1 className="text-3xl font-bold tracking-tight">{isRssi ? "Dossiers à valider" : "Tableau de bord"}</h1>
             <p className="mt-1.5 text-[15px] text-slate-300">
-              {plural(openCount, "dossier ouvert", "dossiers ouverts")}, {plural(pendingDocs, "preuve à examiner", "preuves à examiner")}
+              {isRssi
+                ? toValidate ? `${plural(toValidate, "dossier attend", "dossiers attendent")} votre avis` : "Aucun dossier n'attend votre avis"
+                : `${plural(openCount, "dossier ouvert", "dossiers ouverts")}, ${plural(pendingDocs, "preuve à examiner", "preuves à examiner")}`}
             </p>
           </div>
-          <NewClientButton onClick={newClient} />
+          {!isRssi && <NewClientButton onClick={newClient} />}
         </div>
         <ol aria-label="Dossiers par étape" className="mt-9 grid grid-cols-4">
           {STAGES.map((s, i) => {
@@ -69,7 +76,7 @@ export function DashboardTab({
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
         <section className="panel overflow-hidden">
           <PanelHeader title="Clients" description="La prochaine étape de chaque dossier." />
-          {pendingDocs > 0 && (
+          {!isRssi && pendingDocs > 0 && (
             <button onClick={onOpenEvidence} className="flex w-full items-center gap-4 border-b border-slate-200 bg-amber-50 px-5 py-4 text-left text-amber-950 hover:bg-amber-100 dark:border-slate-800 dark:bg-amber-950 dark:text-amber-100">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-400 text-slate-950"><FileCheck2 className="h-5 w-5" aria-hidden /></span>
               <span className="flex-1 font-semibold">{plural(pendingDocs, "preuve attend", "preuves attendent")} votre décision</span>
@@ -77,12 +84,12 @@ export function DashboardTab({
             </button>
           )}
           {engagements.length === 0 ? (
-            <EmptyState title="Aucun client" action={<button className="btn btn-primary" onClick={newClient}>Ajouter un client</button>}>
-              Ajoutez un premier client pour ouvrir son dossier et publier l&apos;offre.
+            <EmptyState title="Aucun client" action={!isRssi && <button className="btn btn-primary" onClick={newClient}>Ajouter un client</button>}>
+              {isRssi ? "Les dossiers apparaissent ici dès que l'auditeur crée un client." : "Ajoutez un premier client pour ouvrir son dossier et publier l'offre."}
             </EmptyState>
           ) : (
             <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {engagements.map((e) => {
+              {rows.map((e) => {
                 const step = STAGES.findIndex((s) => s.id === e.stage) + 1;
                 return (
                   <li key={e.id}>
@@ -124,7 +131,7 @@ export function DashboardTab({
         </section>
       </div>
 
-      <NewClientDrawer open={drawerOpen} authFetch={authFetch} onClose={() => setDrawerOpen(false)} onCreated={async (e) => { await onCreated(); setCreated(e); }} />
+      {!isRssi && <NewClientDrawer open={drawerOpen} authFetch={authFetch} onClose={() => setDrawerOpen(false)} onCreated={async (e) => { await onCreated(); setCreated(e); }} />}
     </>
   );
 }

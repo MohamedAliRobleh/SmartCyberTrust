@@ -109,7 +109,9 @@ function EngagementDetail({ eng, authFetch, isRssi, onChanged, onNavigate }: {
           </ChainStep>
 
           <ChainStep state={stateOf(2)} title={eng.auditor_submitted_at ? "Synthèse d'audit transmise" : "Audit et synthèse"}>
-            {eng.stage === "NDA_SIGNE_EN_COURS_AUDIT" && (
+            {eng.stage === "NDA_SIGNE_EN_COURS_AUDIT" && (isRssi ? (
+              <p className="muted">L&apos;auditeur examine les preuves et rédige sa synthèse. Vous rendrez votre avis ensuite.</p>
+            ) : (
               <form onSubmit={(e) => { e.preventDefault(); run(async () => { await submitAudit(authFetch, eng.id, summary.trim()); await onChanged(); }); }} className="space-y-3">
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate("evidence")}>Examiner les preuves</button>
@@ -122,7 +124,7 @@ function EngagementDetail({ eng, authFetch, isRssi, onChanged, onNavigate }: {
                 </div>
                 <button type="submit" disabled={busy || !summary.trim()} className="btn btn-primary">{spinner}Transmettre au RSSI</button>
               </form>
-            )}
+            ))}
             {eng.auditor_submitted_at && (
               <>
                 <p className="whitespace-pre-line">{eng.auditor_summary}</p>
@@ -137,6 +139,7 @@ function EngagementDetail({ eng, authFetch, isRssi, onChanged, onNavigate }: {
                 onSubmit={(e) => { e.preventDefault(); if (decision) run(async () => { await rssiValidate(authFetch, eng.id, decision, opinion.trim()); await onChanged(); }); }}
                 className="space-y-4"
               >
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate("evidence")}>Consulter les preuves</button>
                 <fieldset>
                   <legend className="field-label">Décision</legend>
                   <div className="grid gap-2 sm:grid-cols-2">
@@ -201,7 +204,7 @@ export function EngagementsTab({ authFetch, engagements, selectedId, isRssi, onS
       <PageHeader title="Dossiers, offres et RSSI" description="Chaque dossier avance maillon par maillon, de l'offre au rapport livré. Aucun rapport ne part sans l'avis du RSSI." />
       {!selected ? (
         <section className="panel">
-          <EmptyState title="Aucun dossier" action={<button className="btn btn-primary" onClick={() => onNavigate("dashboard")}>Créer un client</button>}>
+          <EmptyState title="Aucun dossier" action={!isRssi && <button className="btn btn-primary" onClick={() => onNavigate("dashboard")}>Créer un client</button>}>
             Les dossiers apparaissent ici dès qu&apos;un client est créé depuis le tableau de bord.
           </EmptyState>
         </section>

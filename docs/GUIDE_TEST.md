@@ -68,8 +68,26 @@ Tous les services doivent afficher `Up` (ou `Up (healthy)`).
 ## 4. Accéder à la plateforme
 
 Ouvrir dans un navigateur :
-- **`https://localhost:8443/`** → portail client
-- **`https://localhost:8443/grc`** → console auditeur
+
+| Plateforme | Pour qui | Adresse | Port |
+|---|---|---|---|
+| **Espace client** | le client | `https://localhost:8443/` | 8443 |
+| **Console GRC** | l'auditeur et le RSSI | `https://localhost:8443/grc` | 8443 |
+| **Keycloak : mon compte** (mot de passe, MFA) | chaque utilisateur | `https://localhost:8443/auth/realms/cybertrust/account/` | 8443 |
+| **Keycloak : administration** | l'administrateur | `https://localhost:8443/auth/admin/` | 8443 |
+
+Les trois plateformes partagent le port 8443 : c'est le point d'entrée unique, en HTTPS. Un compte ouvert sur le mauvais portail est redirigé vers le sien.
+
+Les autres ports sont techniques. Ceux qui sont ouverts ne répondent que sur cette machine (`127.0.0.1`), jamais sur le réseau :
+
+| Port | Service | Usage |
+|---|---|---|
+| 8080 | Passerelle Caddy (HTTP) | redirige vers `https://localhost:8443` |
+| 3000 | Interface web (Next.js) | accès direct, diagnostic seulement |
+| 8000 | API (FastAPI) | accès direct, diagnostic seulement |
+| 8180 | Keycloak | accès direct, diagnostic seulement |
+| 9000 et 9001 | Coffre-fort S3 (RustFS) | stockage chiffré et sa console |
+| aucun | PostgreSQL, Redis, Ollama | internes à Docker, non accessibles depuis la machine |
 
 **Avertissement de certificat au premier accès : normal.** La plateforme utilise un vrai chiffrement TLS 1.3, mais avec un certificat généré localement (pas de certificat public possible pour `localhost`). Le navigateur affiche un avertissement de confidentialité — cliquer **« Avancé »** puis **« Continuer vers localhost »** (le libellé exact varie selon le navigateur). À faire une seule fois par navigateur et par machine.
 
@@ -84,6 +102,21 @@ Les mots de passe ont été générés à l'étape 2, dans le fichier `.env` (ou
 | CLIENT_RSSI | `direction@entreprise-client.dj` | `DEMO_CLIENT_PASSWORD` |
 
 Se connecter via le bouton unique **« Authentification Unique Keycloak SSO + MFA »** — il n'y a volontairement aucun champ mot de passe sur les pages de CyberTrust elles-mêmes, uniquement sur l'écran Keycloak qui s'affiche ensuite.
+
+### Qui peut faire quoi
+
+L'auditeur et le RSSI utilisent la même adresse (`/grc`) ; c'est le compte qui donne le rôle, affiché en bas à gauche. L'API refuse (403) toute action hors du rôle, quel que soit l'écran.
+
+| Action | Client | Auditeur | RSSI |
+|---|---|---|---|
+| Créer un client et son offre | non | **oui** | non |
+| Scanner un domaine | non | **oui** | non |
+| Valider ou refuser une preuve, évaluer les contrôles | non | **oui** | non |
+| Rédiger et transmettre la synthèse | non | **oui** | non |
+| Rendre l'avis final et livrer le rapport | non | non | **oui** |
+| Consulter les dossiers et les preuves | les siens | tous | tous |
+
+L'avis du RSSI exige une synthèse transmise, et chacune de ces deux étapes ne se fait qu'une fois (409 sinon).
 
 ### Double authentification (MFA)
 
@@ -157,7 +190,7 @@ Conserve toutes les données (base de données, coffre-fort) pour la prochaine f
 | Symptôme | Cause probable / solution |
 |---|---|
 | `docker: command not found` | Docker Desktop n'est pas démarré, ou pas installé. Lancer l'application Docker Desktop et attendre l'icône verte avant de relancer les commandes. |
-| Un port est déjà utilisé (`port is already allocated`) | Un autre programme utilise déjà le port 8443, 8080, 3000 ou 8000. Fermer ce programme, ou signaler lequel pour adapter `docker-compose.yml`. |
+| Un port est déjà utilisé (`port is already allocated`) | Un autre programme utilise déjà le port 8443, 8080, 3000, 8000, 8180, 9000 ou 9001. Fermer ce programme, ou signaler lequel pour adapter `docker-compose.yml`. |
 | `ct_keycloak_init` reste bloqué sur « Attente du demarrage de Keycloak » | Normal pendant 30-90 secondes au premier démarrage (Keycloak est lent à initialiser). Au-delà de 3 minutes, vérifier `docker logs ct_keycloak` pour une erreur. |
 | Le copilote IA répond lentement ou avec un texte générique | Les modèles Ollama sont peut-être encore en téléchargement (`docker logs ct_ollama_pull`) ou la machine manque de RAM pour l'inférence — un repli normatif statique, clairement étiqueté, s'affiche dans ce cas. |
 | Rien ne se passe en cliquant sur les boutons / page blanche | Vérifier que l'avertissement de certificat (étape 4) a bien été accepté sur `https://localhost:8443`, pas seulement sur `http://localhost:3000`. |

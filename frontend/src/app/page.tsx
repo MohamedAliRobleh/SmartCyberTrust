@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import { AuthPortalScreen } from "@/components/AuthPortals";
 import { ClientPortalView } from "@/components/ClientPortalView";
 import { OidcErrorBanner } from "@/components/OidcErrorBanner";
-import { exchangeOidcCode, logoutKeycloakSSO, refreshAccessToken } from "@/lib/oidcAuth";
+import { exchangeOidcCode, logoutKeycloakSSO, refreshAccessToken, switchPortal } from "@/lib/oidcAuth";
 import { createAuthFetch } from "@/lib/apiClient";
 
 export default function ClientPublicEntry() {
@@ -46,6 +46,7 @@ export default function ClientPublicEntry() {
     if (code) {
       exchangeOidcCode(code, state)
         .then((session) => {
+          if (session.isStaff) return switchPortal("grc");
           setClientEmail(session.email);
           setAccessToken(session.accessToken);
           setIdToken(session.idToken);

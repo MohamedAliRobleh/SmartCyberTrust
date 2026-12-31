@@ -67,6 +67,16 @@ export async function loginWithKeycloakSSO(portal: PortalAudience = "grc") {
   window.location.assign(url.toString());
 }
 
+// Aiguillage d'affichage uniquement : le serveur reverifie le role a chaque requete.
+const STAFF_ROLES = ["SUPER_ADMIN", "AUDITOR"];
+
+/** Compte connecte sur le mauvais portail : rouvre le bon. La session Keycloak etant deja
+ * ouverte, ni le mot de passe ni le code ne sont redemandes. */
+export function switchPortal(to: PortalAudience) {
+  sessionStorage.removeItem(`ct_refresh_token_${to === "grc" ? "portal" : "grc"}`);
+  return loginWithKeycloakSSO(to);
+}
+
 export async function exchangeOidcCode(code: string, returnedState: string | null) {
   const savedState = sessionStorage.getItem("ct_oidc_state");
   const verifier = sessionStorage.getItem("ct_pkce_verifier");
@@ -110,6 +120,7 @@ export async function exchangeOidcCode(code: string, returnedState: string | nul
     idToken: tokens.id_token as string | undefined,
     email: (payload.email || payload.preferred_username || "utilisateur@cybertrust.inc") as string,
     exp: payload.exp as number,
+    isStaff: STAFF_ROLES.some((r) => (payload.realm_access?.roles ?? []).includes(r)),
     portal,
   };
 }
@@ -156,7 +167,7 @@ export function logoutKeycloakSSO(portal: PortalAudience = "grc", idToken?: stri
   const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
   const url = new URL(`${kcIssuer()}/protocol/openid-connect/logout`);
   url.searchParams.set("client_id", clientId);
-  url.searchParams.set("post_logout_redirect_uri", `${window.location.origin}/`);
+  url.searchParams.set("post_logout_redirect_uri", `${window.location.origin}${redirectPath(portal)}`);
   if (idToken) url.searchParams.set("id_token_hint", idToken);
   window.location.assign(url.toString());
 }

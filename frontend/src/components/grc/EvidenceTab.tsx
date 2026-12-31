@@ -87,11 +87,12 @@ function ControlAssessment({ authFetch, engagement }: { authFetch: AuthFetch; en
   );
 }
 
-export function EvidenceTab({ authFetch, engagement, docs, onReview }: {
+export function EvidenceTab({ isRssi, authFetch, engagement, docs, onReview }: {
   authFetch: AuthFetch;
   engagement: Engagement | null;
   docs: VaultDocument[];
   onReview: (id: string, status: "Validée" | "Rejetée") => Promise<void>;
+  isRssi: boolean;
 }) {
   const [reviewing, setReviewing] = useState<string | null>(null);
   const metrics = computeMeshMetrics(docs);
@@ -121,7 +122,7 @@ export function EvidenceTab({ authFetch, engagement, docs, onReview }: {
         ) : (
           <div className="overflow-x-auto">
             <table className="data-table">
-              <thead><tr><th>Document</th><th>Exigences liées</th><th>Statut</th><th className="text-right">Décision</th></tr></thead>
+              <thead><tr><th>Document</th><th>Exigences liées</th><th>Statut</th>{!isRssi && <th className="text-right">Décision</th>}</tr></thead>
               <tbody>
                 {docs.map((d) => (
                   <tr key={d.id}>
@@ -131,12 +132,12 @@ export function EvidenceTab({ authFetch, engagement, docs, onReview }: {
                     </td>
                     <td><div className="flex flex-wrap gap-1.5">{d.requirement_codes.length ? d.requirement_codes.map((c) => <Tag key={c}>{c}</Tag>) : <span className="muted">{d.is_nda ? "Accord de confidentialité" : "Aucune"}</span>}</div></td>
                     <td><Tag tone={statusTone(d.validation_status)}>{d.validation_status}</Tag></td>
-                    <td>
+                    {!isRssi && <td>
                       <div className="flex justify-end gap-2">
                         <button className="btn btn-primary btn-sm" disabled={reviewing === d.id || d.validation_status === "Validée"} onClick={() => review(d.id, "Validée")}>Valider</button>
                         <button className="btn btn-danger btn-sm" disabled={reviewing === d.id || d.validation_status === "Rejetée"} onClick={() => review(d.id, "Rejetée")}>Rejeter</button>
                       </div>
-                    </td>
+                    </td>}
                   </tr>
                 ))}
               </tbody>
@@ -167,7 +168,9 @@ export function EvidenceTab({ authFetch, engagement, docs, onReview }: {
         </div>
       </section>
 
-      {engagement ? (
+      {isRssi ? (
+        <Notice>Lecture seule : l&apos;auditeur décide des preuves et évalue les contrôles. Vous rendez l&apos;avis final dans le dossier.</Notice>
+      ) : engagement ? (
         <ControlAssessment key={engagement.id} authFetch={authFetch} engagement={engagement} />
       ) : (
         <Notice>Choisissez un dossier actif en haut de la page pour évaluer ses contrôles.</Notice>

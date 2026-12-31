@@ -20,7 +20,7 @@ import { GovernanceTab } from "./grc/GovernanceTab";
 import { NavId, Notice } from "./grc/ui";
 import { createAuthFetch } from "@/lib/apiClient";
 import { encryptAndUploadZeroKnowledge, downloadAndDecryptVaultFile, WrongPassphraseError } from "@/lib/zeroKnowledgeCrypto";
-import { keycloakLinks, logoutKeycloakSSO, exchangeOidcCode, refreshAccessToken } from "@/lib/oidcAuth";
+import { keycloakLinks, logoutKeycloakSSO, exchangeOidcCode, refreshAccessToken, switchPortal } from "@/lib/oidcAuth";
 import { Engagement, listEngagements } from "@/lib/engagementsApi";
 import { StaffNotification, buildStaffNotifications } from "@/lib/staffNotifications";
 import { useNotifications } from "@/lib/useNotifications";
@@ -84,6 +84,7 @@ export function GrcAuditorConsole() {
     if (code) {
       exchangeOidcCode(code, state)
         .then((session) => {
+          if (!session.isStaff) return switchPortal("portal");
           setAccessToken(session.accessToken);
           setIdToken(session.idToken);
           setUserEmail(session.email);
@@ -218,12 +219,12 @@ export function GrcAuditorConsole() {
   const myStage = isRssi ? "EN_ATTENTE_VALIDATION_RSSI" : "NDA_SIGNE_EN_COURS_AUDIT";
   const navGroups: { title: string; items: NavItem[] }[] = [
     { title: "Missions", items: [
-      { id: "dashboard", label: "Tableau de bord", icon: Home },
+      { id: "dashboard", label: isRssi ? "Dossiers à valider" : "Tableau de bord", icon: Home },
       { id: "engagements", label: "Dossiers, offres & RSSI", icon: FolderKanban, count: engagements.filter((e) => e.stage === myStage).length },
     ] },
     { title: "Audit", items: [
-      { id: "evidence", label: "Preuves & conformité", icon: FileCheck2, count: vaultDocs.filter((d) => d.validation_status === "Proposée").length },
-      { id: "asm", label: "Scanner ASM", icon: Radar },
+      { id: "evidence", label: "Preuves & conformité", icon: FileCheck2, count: isRssi ? 0 : vaultDocs.filter((d) => d.validation_status === "Proposée").length },
+      ...(isRssi ? [] : [{ id: "asm" as const, label: "Scanner ASM", icon: Radar }]),
       { id: "copilot", label: "Copilote IA", icon: Bot },
     ] },
     { title: "Protection", items: [
@@ -310,7 +311,7 @@ export function GrcAuditorConsole() {
           <NotificationBell
             messages={notifications} isUnread={isUnread} onOpen={openNotification}
             onReadAll={() => markRead(unread.map((n) => n.id))}
-            footerLabel="Voir le tableau de bord" onFooter={() => goTo("dashboard")}
+            footerLabel={isRssi ? "Voir les dossiers à valider" : "Voir le tableau de bord"} onFooter={() => goTo("dashboard")}
           />
         </div>
       </div>
@@ -320,7 +321,7 @@ export function GrcAuditorConsole() {
 
         {activeNav === "dashboard" && (
           <DashboardTab
-            authFetch={authFetch} engagements={engagements} docs={vaultDocs} riskCount={asmRisks.length}
+            authFetch={authFetch} engagements={engagements} docs={vaultDocs} isRssi={isRssi} riskCount={asmRisks.length}
             onCreated={refreshEngagements}
             onOpenEngagement={(id) => { setActiveId(id); goTo("engagements"); }}
             onOpenEvidence={() => { setActiveId(null); goTo("evidence"); }}
@@ -333,15 +334,15 @@ export function GrcAuditorConsole() {
             onNavigate={goTo}
           />
         )}
-        {activeNav === "evidence" && <EvidenceTab authFetch={authFetch} engagement={active} docs={docs} onReview={handleReviewEvidence} />}
+        {activeNav === "evidence" && <EvidenceTab isRssi={isRssi} authFetch={authFetch} engagement={active} docs={docs} onReview={handleReviewEvidence} />}
         {/* Restent montes : changer d'onglet ne doit pas effacer un scan ou une reponse du copilote. */}
-        <div className={activeNav === "asm" ? "space-y-6" : "hidden"}>
+        {!isRssi && <div className={activeNav === "asm" ? "space-y-6" : "hidden"}>
           <AsmScannerModule
             key={active?.id ?? "all"} defaultDomain={active?.domain ?? ""} selectedTenant={active?.company_name ?? ""}
             selectedOrgId={active?.org_id ?? null} authFetch={authFetch}
             onRiskConverted={(r) => setAsmRisks((prev) => [r, ...prev])}
           />
-        </div>
+        </div>}
         <div className={activeNav === "copilot" ? "space-y-6" : "hidden"}>
           <SovereignAiCopilot key={active?.id ?? "all"} organizationName={active?.company_name ?? "CyberTrust inc"} tenantId={active?.tenant_code ?? "Interne"} authFetch={authFetch} />
         </div>
