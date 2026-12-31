@@ -35,7 +35,7 @@
 1. **Onboarding & Workflow Complet :** Création Dossier Client & Offre (Admin `/grc`) → Acceptation & Signature électronique du NDA archivée dans MinIO/S3 avec notification Admin (Client `/`) → Dépôt de preuves & Maillage « Répondre une fois » → Audit ASM & Validation des preuves (Auditeur `/grc`) → Validation Human-in-the-Loop (RSSI / COMSI) & Livraison sécurisée au client.
 2. **Audit GRC & Maillage « Répondre une fois » :** Une preuve couvre plusieurs référentiels (`ISO 27001`, `NIST CSF 2.0`, `Directive ANC`), recalculant automatiquement le Score de Maturité (0–100) + exports PDF, SoA CSV et OSCAL JSON.
 3. **Scanner ASM Non-Intrusif (`Map → Prove → Risk`) :** Audit externe sans agent (DNS SPF/DMARC, TLS 1.3, HSTS/CSP) et conversion directe en Risque GRC.
-4. **Cartographie des Données & Registre des Traitements :** Inventaire et classification des actifs sensibles (*Public, Interne, Confidentiel, Critique*).
+4. **Cartographie des Données (démonstration de principe) :** Illustration des silos et flux Zero Trust à isoler, classification de principe des actifs sensibles (*Public, Interne, Confidentiel, Critique*) ; le registre des traitements connecté aux données réelles de l'organisation est sur la feuille de route (voir `docs/ETAT_REEL.md`).
 5. **Coffre-Fort Zero-Knowledge & Copilote IA Souverain :** Chiffrement local AES-256-GCM en 4 étapes + génération de modèles de PSSI, PCA et Plans de Remédiation par `qwen3:8b` + `pgvector`.
 
 ---
