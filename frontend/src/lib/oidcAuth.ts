@@ -1,5 +1,13 @@
 export type PortalAudience = "grc" | "portal";
 
+// Le callback OIDC doit revenir sur la route qui sait traiter son "code" (chaque route a
+// sa propre logique d'echange dans son useEffect) : /grc pour le portail auditeur, / pour
+// le portail client. Aplatir vers / quel que soit le portail ferait toujours atterrir sur
+// ClientPortalView, meme pour un auditeur authentifie via /grc.
+function redirectPath(portal: PortalAudience): string {
+  return portal === "grc" ? "/grc" : "/";
+}
+
 // Keycloak est servi sous la MEME origine HTTPS que l'application (reverse-proxy Caddy
 // /auth/* -> keycloak:8080) : un appel direct a un autre port en http://, depuis une page
 // https://, serait bloque en mixed-content lors de l'echange du jeton (fetch, pas une
@@ -29,7 +37,7 @@ async function deriveCodeChallengeS256(verifier: string): Promise<string> {
 
 export async function loginWithKeycloakSSO(portal: PortalAudience = "grc") {
   const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
-  const redirectUri = `${window.location.origin}/?portal=${portal}`;
+  const redirectUri = `${window.location.origin}${redirectPath(portal)}?portal=${portal}`;
   const verifier = generateRandomString(48);
   const challenge = await deriveCodeChallengeS256(verifier);
   const state = generateRandomString(24);
@@ -63,7 +71,7 @@ export async function exchangeOidcCode(code: string, returnedState: string | nul
   }
 
   const clientId = portal === "grc" ? "cybertrust-grc-spa" : "cybertrust-portal-spa";
-  const redirectUri = `${window.location.origin}/?portal=${portal}`;
+  const redirectUri = `${window.location.origin}${redirectPath(portal)}?portal=${portal}`;
 
   const body = new URLSearchParams({
     grant_type: "authorization_code",
